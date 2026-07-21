@@ -164,9 +164,36 @@ def load_clip(model_name, device, clip_model_path=""):
     return _CLIP_CACHE[key]
 
 
+# CLIP was trained on captions, so bare nouns underperform. Encoding the prompt
+# through several caption templates and averaging the embeddings gives a more robust
+# target direction, which makes the synthesized image match the prompt more recognizably.
+_PROMPT_TEMPLATES = (
+    "{}",
+    "a photo of {}",
+    "a photo of a {}",
+    "a good photo of {}",
+    "a close-up photo of {}",
+    "a bright, detailed photo of {}",
+)
+
+
+def _templated_prompts(text):
+    """Wrap a prompt string in each caption template (includes the bare prompt)."""
+    return [tmpl.format(text) for tmpl in _PROMPT_TEMPLATES]
+
+
 def _encode_text(model, tokenizer, text, device):
     tokens = tokenizer([text], padding=True, truncation=True, return_tensors="pt").to(device)
     return model.get_text_features(**tokens)  # [1, D]
+
+
+def _encode_text_ensemble(model, tokenizer, text, device):
+    """Encode the prompt through _PROMPT_TEMPLATES and average the L2-normalized
+    embeddings into one robust target direction [1, D]."""
+    prompts = _templated_prompts(text)
+    tokens = tokenizer(prompts, padding=True, truncation=True, return_tensors="pt").to(device)
+    feats = F.normalize(model.get_text_features(**tokens), dim=-1)  # [T, D]
+    return feats.mean(dim=0, keepdim=True)  # [1, D]
 
 
 class DirectAscentSynthesisNode:
@@ -181,7 +208,7 @@ class DirectAscentSynthesisNode:
                 "clip_model": (list(_CLIP_MODEL_MAP.keys()),),
                 "width": ("INT", {"default": 512, "min": 64, "max": 2048, "step": 64}),
                 "height": ("INT", {"default": 512, "min": 64, "max": 2048, "step": 64}),
-                "iterations": ("INT", {"default": 300, "min": 1, "max": 5000}),
+                "iterations": ("INT", {"default": 500, "min": 1, "max": 5000}),
                 "learning_rate": ("FLOAT", {"default": 0.03, "min": 0.0001, "max": 1.0, "step": 0.001}),
                 "augmentation": ("BOOLEAN", {"default": True}),
                 "seed": ("INT", {"default": 0, "min": 0, "max": 0xffffffffffffffff}),
@@ -189,6 +216,10 @@ class DirectAscentSynthesisNode:
             "optional": {
                 "vae": ("VAE",),
                 "clip_model_path": ("STRING", {"default": ""}),
+                # More cutouts = smoother gradient, more coherent object, slower.
+                "num_cutouts": ("INT", {"default": 16, "min": 1, "max": 64}),
+                # How strongly to push away from the negative prompt.
+                "negative_strength": ("FLOAT", {"default": 0.3, "min": 0.0, "max": 2.0, "step": 0.05}),
             },
         }
 
@@ -208,7 +239,7 @@ class DirectAscentSynthesisNode:
 
     def generate(self, prompt, negative_prompt, clip_model, width, height,
                  iterations, learning_rate, augmentation, seed,
-                 vae=None, clip_model_path=""):
+                 vae=None, clip_model_path="", num_cutouts=16, negative_strength=0.3):
         import comfy.model_management as mm  # lazy: keeps the module test-importable
 
         device = mm.get_torch_device()
@@ -223,7 +254,9 @@ class DirectAscentSynthesisNode:
         # tensors rather than inference tensors).
         with torch.inference_mode(False), torch.enable_grad():
             model, tokenizer = load_clip(clip_model, device, clip_model_path)
-            target = _encode_text(model, tokenizer, prompt, device)
+            # Ensemble the positive prompt over caption templates for a stronger,
+            # more recognizable target; the negative stays a single plain encoding.
+            target = _encode_text_ensemble(model, tokenizer, prompt, device)
             negative_target = (
                 _encode_text(model, tokenizer, negative_prompt, device)
                 if negative_prompt.strip() else None
@@ -242,7 +275,8 @@ class DirectAscentSynthesisNode:
             synthesize(
                 msi, embed_image, target, negative_target=negative_target,
                 iterations=iterations, learning_rate=learning_rate,
-                augmentations=16 if augmentation else 1, neg_weight=0.3,
+                augmentations=num_cutouts if augmentation else 1,
+                neg_weight=negative_strength,
             )
 
             with torch.no_grad():

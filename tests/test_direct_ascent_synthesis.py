@@ -156,9 +156,19 @@ def test_input_types_structure():
         "prompt", "negative_prompt", "clip_model", "width", "height",
         "iterations", "learning_rate", "augmentation", "seed",
     ]
-    assert set(it["optional"].keys()) == {"vae", "clip_model_path"}
+    assert set(it["optional"].keys()) == {
+        "vae", "clip_model_path", "num_cutouts", "negative_strength",
+    }
     assert das.DirectAscentSynthesisNode.RETURN_TYPES == ("IMAGE", "LATENT")
     assert das.DirectAscentSynthesisNode.RETURN_NAMES == ("image", "latent")
+
+
+def test_templated_prompts_include_bare_and_captioned():
+    prompts = das._templated_prompts("red apple")
+    assert "red apple" in prompts  # the bare "{}" template
+    assert "a photo of red apple" in prompts
+    assert all("red apple" in p for p in prompts)
+    assert len(prompts) == len(das._PROMPT_TEMPLATES)
 
 
 def test_image_to_latent_zero_fallback_without_vae():
