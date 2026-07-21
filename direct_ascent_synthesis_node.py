@@ -59,3 +59,37 @@ class MultiScaleImage(nn.Module):
             for layer in self.layers
         )
         return torch.sigmoid(acc)
+
+
+def preprocess_for_clip(image):
+    """Resize a [B,3,H,W] image in [0,1] to CLIP input and apply CLIP normalization.
+
+    Differentiable: uses F.interpolate and tensor arithmetic (not a PIL processor).
+    """
+    resized = F.interpolate(
+        image, size=(_CLIP_RES, _CLIP_RES), mode="bicubic", align_corners=False
+    ).clamp(0.0, 1.0)
+    mean = torch.tensor(_CLIP_MEAN, device=image.device).view(1, 3, 1, 1)
+    std = torch.tensor(_CLIP_STD, device=image.device).view(1, 3, 1, 1)
+    return (resized - mean) / std
+
+
+def augment(image, k):
+    """Return k differentiable random-crop + random-flip views at CLIP resolution, in [0,1].
+
+    Upscales the image ~14% then takes k random CLIP_RES crops; each view is randomly
+    horizontally flipped. Cropping is slicing and flip is torch.flip, so gradients flow.
+    """
+    b, c, h, w = image.shape
+    up = int(_CLIP_RES * 1.14)
+    base = F.interpolate(image, size=(up, up), mode="bilinear", align_corners=False)
+    span = up - _CLIP_RES
+    views = []
+    for _ in range(k):
+        top = int(torch.randint(0, span + 1, (1,)).item())
+        left = int(torch.randint(0, span + 1, (1,)).item())
+        view = base[:, :, top : top + _CLIP_RES, left : left + _CLIP_RES]
+        if torch.rand(1).item() < 0.5:
+            view = torch.flip(view, dims=[3])
+        views.append(view)
+    return torch.cat(views, dim=0).clamp(0.0, 1.0)

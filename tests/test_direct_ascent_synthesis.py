@@ -66,3 +66,28 @@ def test_render_is_differentiable():
     loss = msi.render().mean()
     loss.backward()
     assert all(p.grad is not None for p in msi.parameters())
+
+
+def test_preprocess_for_clip_shape_and_grad():
+    img = torch.rand(1, 3, 100, 80, requires_grad=True)
+    out = das.preprocess_for_clip(img)
+    assert out.shape == (1, 3, das._CLIP_RES, das._CLIP_RES)
+    out.mean().backward()
+    assert img.grad is not None  # gradient flows through resize + normalize
+
+
+def test_preprocess_applies_clip_normalization():
+    # A mid-gray image maps to (0.5 - mean) / std per channel.
+    img = torch.full((1, 3, 8, 8), 0.5)
+    out = das.preprocess_for_clip(img)
+    for c in range(3):
+        expected = (0.5 - das._CLIP_MEAN[c]) / das._CLIP_STD[c]
+        assert abs(float(out[0, c].mean()) - expected) < 1e-4
+
+
+def test_augment_returns_k_views_of_clip_size():
+    torch.manual_seed(0)
+    img = torch.rand(1, 3, 64, 64)
+    views = das.augment(img, k=4)
+    assert views.shape == (4, 3, das._CLIP_RES, das._CLIP_RES)
+    assert float(views.min()) >= 0.0 and float(views.max()) <= 1.0
