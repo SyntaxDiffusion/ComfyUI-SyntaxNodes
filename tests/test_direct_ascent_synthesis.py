@@ -66,6 +66,14 @@ def test_multiscale_render_is_differentiable():
     assert all(p.grad is not None for p in msi.parameters())
 
 
+def test_multiscale_start_image_reproduced_at_zero_perturbation():
+    # With a starting image and zero-init perturbations, render() returns that image (the
+    # animation seed): the optimizer then recovers/refines from it.
+    start = torch.rand(1, 3, 16, 16).clamp(0.02, 0.98)
+    msi = das.MultiScaleImage(canvas=16, start_image=start)
+    assert torch.allclose(msi.render(), start, atol=1e-4)
+
+
 # --- Augmentation (shift + noise + center-crop) -----------------------------------
 
 def test_augment_returns_count_views_of_crop_size():

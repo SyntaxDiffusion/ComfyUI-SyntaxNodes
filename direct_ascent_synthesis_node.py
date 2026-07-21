@@ -35,17 +35,27 @@ class MultiScaleImage(nn.Module):
     the multi-resolution sum is DAS's implicit prior that yields coherent (non-adversarial)
     images. Upsampling is bicubic (nearest for the 1x1 scale)."""
 
-    def __init__(self, canvas=_CANVAS):
+    def __init__(self, canvas=_CANVAS, start_image=None):
         super().__init__()
         self.canvas = int(canvas)
         self.scales = build_scales(self.canvas)
         self.layers = nn.ParameterList(
             [nn.Parameter(torch.zeros(1, 3, r, r)) for r in self.scales]
         )
+        # Fixed pre-tanh base the optimized perturbations are added on top of. Gray (0) for a
+        # fresh generation; for animation it's arctanh of a warped previous frame, so the
+        # optimizer refines/recovers from that image (regrowing blank areas) instead of from
+        # gray. Matches the official raw_to_real_image(start + perturbation) mechanism.
+        if start_image is None:
+            start_raw = torch.zeros(1, 3, self.canvas, self.canvas)
+        else:
+            clamped = start_image.detach().clamp(1e-4, 1.0 - 1e-4)
+            start_raw = torch.atanh(2.0 * clamped - 1.0)
+        self.register_buffer("start_raw", start_raw)
 
     def render(self):
         """Return the synthesized image as [1, 3, canvas, canvas] in [0, 1]."""
-        acc = 0.0
+        acc = self.start_raw
         for r, layer in zip(self.scales, self.layers):
             if r == 1:
                 up = F.interpolate(layer, size=(self.canvas, self.canvas), mode="nearest")
