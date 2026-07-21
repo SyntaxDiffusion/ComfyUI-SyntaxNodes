@@ -77,22 +77,29 @@ def preprocess_for_clip(image):
     return (resized - mean) / std
 
 
-def augment(image, k):
-    """Return k differentiable random-crop + random-flip views at CLIP resolution, in [0,1].
+def augment(image, k, scale_min=0.25, scale_max=1.0):
+    """Return k random-resized-crop + random-flip views at CLIP resolution, in [0,1].
 
-    Upscales the image ~14% then takes k random CLIP_RES crops; each view is randomly
-    horizontally flipped. Cropping is slicing and flip is torch.flip, so gradients flow.
+    Each view takes a square crop whose side is sampled uniformly in
+    [scale_min, scale_max] * min(H, W) at a random location, resizes it to CLIP_RES,
+    and randomly flips it. The wide crop-scale range gives CLIP both zoomed-in and
+    global views, which is the anti-adversarial pressure CLIP-guided synthesis needs
+    to converge to a coherent image instead of high-frequency noise.
     Assumes a single image (batch size 1); output is [k, 3, CLIP_RES, CLIP_RES].
     """
     assert k >= 1, "augment requires k >= 1"
-    up = int(_CLIP_RES * 1.14)
-    base = F.interpolate(image, size=(up, up), mode="bilinear", align_corners=False)
-    span = up - _CLIP_RES
+    _, _, h, w = image.shape
+    mindim = min(h, w)
     views = []
     for _ in range(k):
-        top = int(torch.randint(0, span + 1, (1,)).item())
-        left = int(torch.randint(0, span + 1, (1,)).item())
-        view = base[:, :, top : top + _CLIP_RES, left : left + _CLIP_RES]
+        scale = float(torch.empty(1).uniform_(scale_min, scale_max).item())
+        crop = max(1, min(int(round(scale * mindim)), h, w))
+        top = int(torch.randint(0, h - crop + 1, (1,)).item())
+        left = int(torch.randint(0, w - crop + 1, (1,)).item())
+        view = image[:, :, top : top + crop, left : left + crop]
+        view = F.interpolate(
+            view, size=(_CLIP_RES, _CLIP_RES), mode="bilinear", align_corners=False
+        )
         if torch.rand(1).item() < 0.5:
             view = torch.flip(view, dims=[3])
         views.append(view)
@@ -100,7 +107,7 @@ def augment(image, k):
 
 
 def synthesize(msi, embed_image, target, negative_target=None,
-               iterations=300, learning_rate=0.03, augmentations=4, neg_weight=0.3):
+               iterations=300, learning_rate=0.03, augmentations=16, neg_weight=0.3):
     """Run Adam gradient ascent on the CLIP objective, mutating msi's parameters in place.
 
     embed_image: callable [N,3,H,W] -> [N,D] (frozen CLIP image tower).
@@ -228,7 +235,7 @@ class DirectAscentSynthesisNode:
         synthesize(
             msi, embed_image, target, negative_target=negative_target,
             iterations=iterations, learning_rate=learning_rate,
-            augmentations=4 if augmentation else 1, neg_weight=0.3,
+            augmentations=16 if augmentation else 1, neg_weight=0.3,
         )
 
         with torch.no_grad():
