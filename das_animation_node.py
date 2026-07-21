@@ -164,11 +164,19 @@ class DASAnimationNode:
             "optional": {
                 "negative_prompt": ("STRING", {"default": "", "multiline": True}),
                 "style_prompt": ("STRING", {"default": "", "multiline": True}),
+                # Deforum-style keyframe schedules, e.g. "0:(0.2)" or "0:(0), 30:(1.0)".
+                # translation_z > 0 pushes INTO the scene (zoom in); rotations are degrees/frame.
+                # Default is a calibrated reliable flythrough: slow dolly-in + gentle left pan.
+                # A few tested presets (paste into the fields):
+                #   Dolly-in:        translation_z "0:(0.2)"
+                #   Orbit/turn:      rotation_3d_y "0:(-1.5)"
+                #   Rise + look up:  translation_y "0:(0.03)", rotation_3d_x "0:(0.6)"
+                #   Accelerating in: translation_z "0:(0.05), 60:(0.5)"
                 "translation_x": ("STRING", {"default": "0:(0)"}),
                 "translation_y": ("STRING", {"default": "0:(0)"}),
-                "translation_z": ("STRING", {"default": "0:(1.5)"}),
+                "translation_z": ("STRING", {"default": "0:(0.2)"}),
                 "rotation_3d_x": ("STRING", {"default": "0:(0)"}),
-                "rotation_3d_y": ("STRING", {"default": "0:(0)"}),
+                "rotation_3d_y": ("STRING", {"default": "0:(-1.0)"}),
                 "rotation_3d_z": ("STRING", {"default": "0:(0)"}),
                 "fov": ("FLOAT", {"default": 40.0, "min": 10.0, "max": 120.0, "step": 1.0}),
                 "depth_strength": ("FLOAT", {"default": 1.0, "min": 0.0, "max": 5.0, "step": 0.05}),
@@ -185,8 +193,8 @@ class DASAnimationNode:
 
     def animate(self, prompt, num_frames, first_frame_steps, steps_per_frame, learning_rate,
                 num_augmentations, seed, negative_prompt="", style_prompt="",
-                translation_x="0:(0)", translation_y="0:(0)", translation_z="0:(1.5)",
-                rotation_3d_x="0:(0)", rotation_3d_y="0:(0)", rotation_3d_z="0:(0)",
+                translation_x="0:(0)", translation_y="0:(0)", translation_z="0:(0.2)",
+                rotation_3d_x="0:(0)", rotation_3d_y="0:(-1.0)", rotation_3d_z="0:(0)",
                 fov=40.0, depth_strength=1.0, negative_strength=0.3, jitter=56, noise=0.2):
         import comfy.model_management as mm
         import comfy.utils
@@ -239,8 +247,10 @@ class DASAnimationNode:
             for fnum in range(1, int(num_frames)):
                 with torch.no_grad():
                     depth = estimate_depth(current, depth_model, depth_proc, device)
+                    # Negate z so a positive translation_z pushes INTO the scene (Deforum
+                    # convention: +z = zoom in), which disoccludes far less than a dolly-back.
                     warped = warp_3d(
-                        current, depth, (tx[fnum], ty[fnum], tz[fnum]),
+                        current, depth, (tx[fnum], ty[fnum], -tz[fnum]),
                         (rx[fnum], ry[fnum], rz[fnum]), fov_deg=fov, depth_strength=depth_strength,
                     ).clamp(0.0, 1.0)
                 msi = MultiScaleImage(canvas=_CANVAS, start_image=warped).to(device)
