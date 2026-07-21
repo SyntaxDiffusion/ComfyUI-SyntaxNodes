@@ -60,14 +60,26 @@ def test_warp_identity_returns_input():
     assert torch.allclose(out, img, atol=1e-4)
 
 
-def test_warp_dolly_back_blacks_out_border_and_changes_image():
+def test_warp_dolly_back_blacks_out_border_with_zeros_padding():
     img = torch.rand(1, 3, 32, 32) * 0.5 + 0.25  # interior in (0.25, 0.75)
     depth = torch.ones(1, 1, 32, 32)  # flat depth
-    out = anim.warp_3d(img, depth, (0.0, 0.0, 3.0), (0.0, 0.0, 0.0), depth_strength=1.0)
+    out = anim.warp_3d(img, depth, (0.0, 0.0, 3.0), (0.0, 0.0, 0.0),
+                       depth_strength=1.0, padding_mode="zeros")
     assert out.shape == img.shape
     assert not torch.allclose(out, img)          # the camera move changed the frame
     border = torch.cat([out[..., 0, :].flatten(), out[..., -1, :].flatten()])
-    assert float(border.min()) < 1e-3            # a revealed edge is black (a disocclusion hole)
+    assert float(border.min()) < 1e-3            # zeros padding -> revealed edge is black
+
+
+def test_warp_reflection_padding_avoids_black():
+    # The default reflection padding fills revealed regions with neighbor content, so the same
+    # disoccluding move that blacks out under 'zeros' produces NO black under 'reflection'.
+    img = torch.rand(1, 3, 32, 32) * 0.5 + 0.25  # interior stays >= 0.25
+    depth = torch.ones(1, 1, 32, 32)
+    out = anim.warp_3d(img, depth, (0.0, 0.0, 3.0), (0.0, 5.0, 0.0),
+                       depth_strength=1.0, padding_mode="reflection")
+    assert float(out.min()) > 0.1                # nothing went black
+    assert not torch.allclose(out, img)
 
 
 def test_warp_is_batchsafe_shape():

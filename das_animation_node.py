@@ -60,16 +60,20 @@ def _euler_to_matrix(rotation_deg, device):
     return (Rz @ Ry @ Rx).to(device)
 
 
-def warp_3d(image, depth, translation, rotation_deg, fov_deg=40.0, depth_strength=1.0):
+def warp_3d(image, depth, translation, rotation_deg, fov_deg=40.0, depth_strength=1.0,
+            padding_mode="reflection"):
     """Depth-based 3D camera reprojection warp (pure PyTorch).
 
     image: [1,3,H,W] in [0,1]. depth: [1,1,H,W] normalized to [0,1] with 1=near, 0=far.
-    translation: (tx,ty,tz). rotation_deg: (rx,ry,rz). Returns warped [1,3,H,W]; revealed
-    (disoccluded / out-of-frame) regions are 0 (black), which DAS then regrows.
+    translation: (tx,ty,tz). rotation_deg: (rx,ry,rz). Returns warped [1,3,H,W].
+
+    padding_mode controls how revealed (disoccluded / out-of-frame) regions are filled:
+    'reflection' or 'border' fill them with plausible neighbor content (like Deforum/Disco, so
+    they don't go black and don't accumulate over frames); 'zeros' leaves them black. DAS then
+    refines whatever fills those regions toward the prompt.
 
     Uses the small-motion approximation: compute the forward pixel displacement induced by the
-    camera move given per-pixel depth, then sample the source at pixel - displacement via
-    grid_sample (padding_mode='zeros' blacks out the revealed edges)."""
+    camera move given per-pixel depth, then sample the source at pixel - displacement."""
     b, c, h, w = image.shape
     device = image.device
     f = 0.5 * w / math.tan(math.radians(fov_deg) * 0.5)
@@ -101,7 +105,7 @@ def warp_3d(image, depth, translation, rotation_deg, fov_deg=40.0, depth_strengt
     gx = 2.0 * src_x / (w - 1) - 1.0
     gy = 2.0 * src_y / (h - 1) - 1.0
     grid = torch.stack([gx, gy], dim=-1).unsqueeze(0)  # [1,H,W,2]
-    return F.grid_sample(image, grid, mode="bilinear", padding_mode="zeros", align_corners=True)
+    return F.grid_sample(image, grid, mode="bilinear", padding_mode=padding_mode, align_corners=True)
 
 
 _DEPTH_CACHE = {}
@@ -180,6 +184,9 @@ class DASAnimationNode:
                 "rotation_3d_z": ("STRING", {"default": "0:(0)"}),
                 "fov": ("FLOAT", {"default": 40.0, "min": 10.0, "max": 120.0, "step": 1.0}),
                 "depth_strength": ("FLOAT", {"default": 1.0, "min": 0.0, "max": 5.0, "step": 0.05}),
+                # How disoccluded (revealed) regions are filled. 'reflection'/'border' avoid black
+                # (DAS refines the filled content); 'zeros' leaves raw black holes for DAS to regrow.
+                "edge_mode": (["reflection", "border", "zeros"], {"default": "reflection"}),
                 "negative_strength": ("FLOAT", {"default": 0.3, "min": 0.0, "max": 2.0, "step": 0.05}),
                 "jitter": ("INT", {"default": 56, "min": 0, "max": 112}),
                 "noise": ("FLOAT", {"default": 0.2, "min": 0.0, "max": 1.0, "step": 0.01}),
@@ -195,7 +202,8 @@ class DASAnimationNode:
                 num_augmentations, seed, negative_prompt="", style_prompt="",
                 translation_x="0:(0)", translation_y="0:(0)", translation_z="0:(0.2)",
                 rotation_3d_x="0:(0)", rotation_3d_y="0:(-1.0)", rotation_3d_z="0:(0)",
-                fov=40.0, depth_strength=1.0, negative_strength=0.3, jitter=56, noise=0.2):
+                fov=40.0, depth_strength=1.0, edge_mode="reflection",
+                negative_strength=0.3, jitter=56, noise=0.2):
         import comfy.model_management as mm
         import comfy.utils
         try:
@@ -252,6 +260,7 @@ class DASAnimationNode:
                     warped = warp_3d(
                         current, depth, (tx[fnum], ty[fnum], -tz[fnum]),
                         (rx[fnum], ry[fnum], rz[fnum]), fov_deg=fov, depth_strength=depth_strength,
+                        padding_mode=edge_mode,
                     ).clamp(0.0, 1.0)
                 msi = MultiScaleImage(canvas=_CANVAS, start_image=warped).to(device)
                 current = _optimize(msi, steps_per_frame)
