@@ -122,3 +122,39 @@ def test_synthesize_increases_similarity_to_target():
     )
     after = score(msi)
     assert after > before + 0.05  # optimization measurably improves the objective
+
+
+def test_input_types_structure():
+    it = das.DirectAscentSynthesisNode.INPUT_TYPES()
+    req = it["required"]
+    # Required order is append-only; assert the known prefix.
+    keys = list(req.keys())
+    assert keys[:9] == [
+        "prompt", "negative_prompt", "clip_model", "width", "height",
+        "iterations", "learning_rate", "augmentation", "seed",
+    ]
+    assert set(it["optional"].keys()) == {"vae", "clip_model_path"}
+    assert das.DirectAscentSynthesisNode.RETURN_TYPES == ("IMAGE", "LATENT")
+    assert das.DirectAscentSynthesisNode.RETURN_NAMES == ("image", "latent")
+
+
+def test_image_to_latent_zero_fallback_without_vae():
+    node = das.DirectAscentSynthesisNode()
+    image = torch.rand(1, 64, 48, 3)  # BHWC
+    latent = node.image_to_latent(image, vae=None)
+    # SD 1.5 latents are 4-channel at 1/8 resolution.
+    assert latent["samples"].shape == (1, 4, 8, 6)
+    assert torch.count_nonzero(latent["samples"]) == 0
+
+
+def test_image_to_latent_uses_vae_when_present():
+    class FakeVAE:
+        def encode(self, bhwc):
+            b, h, w, c = bhwc.shape
+            return torch.ones(b, 4, h // 8, w // 8)
+
+    node = das.DirectAscentSynthesisNode()
+    image = torch.rand(1, 64, 48, 3)
+    latent = node.image_to_latent(image, vae=FakeVAE())
+    assert latent["samples"].shape == (1, 4, 8, 6)
+    assert torch.count_nonzero(latent["samples"]) > 0
