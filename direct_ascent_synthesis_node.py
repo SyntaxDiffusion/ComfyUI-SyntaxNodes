@@ -9,8 +9,6 @@ math is testable on CPU and an import failure disables only this node.
 Reference: Fort, "Direct Ascent Synthesis" (arXiv:2502.07753).
 """
 
-import math
-
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -126,6 +124,10 @@ def synthesize(msi, embed_image, target, negative_target=None,
     return msi
 
 
+# Module-level CLIP cache so the (~1.6GB) weights load once per (source, device).
+# NOTE: this cache lives outside ComfyUI's model_management VRAM system, so the CLIP
+# model stays resident and is not auto-offloaded when the diffusion model needs VRAM.
+# On <=8GB GPUs this can contribute to OOM during a subsequent KSampler run.
 _CLIP_CACHE = {}
 
 
@@ -204,6 +206,7 @@ class DirectAscentSynthesisNode:
 
         device = mm.get_torch_device()
         torch.manual_seed(seed)
+        torch.cuda.manual_seed_all(seed)  # augment() uses CUDA RNG on GPU; seed it too
 
         model, tokenizer = load_clip(clip_model, device, clip_model_path)
         target = _encode_text(model, tokenizer, prompt, device)
