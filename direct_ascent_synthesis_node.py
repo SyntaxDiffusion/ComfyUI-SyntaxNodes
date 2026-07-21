@@ -181,9 +181,10 @@ def synthesize(msi, adapters, targets, steps=150, learning_rate=0.2,
     for step in range(steps):
         optimizer.zero_grad()
         image = msi.render()  # [1, 3, canvas, canvas]
+        # One augmentation batch per step, shared by all models (matches official DAS).
+        views = make_augmentations(image, num_augmentations, jitter=jitter, noise=noise, crop=crop)
         total_loss = 0.0
         for adapter, tf in zip(adapters, text_feats):
-            views = make_augmentations(image, num_augmentations, jitter=jitter, noise=noise, crop=crop)
             emb = F.normalize(adapter.encode_image(views), dim=-1)  # [N, D]
             scores = emb @ tf.t()  # [N, T]
             w = weights.to(scores.device, scores.dtype).view(1, -1)
