@@ -215,31 +215,39 @@ class DirectAscentSynthesisNode:
         torch.manual_seed(seed)
         torch.cuda.manual_seed_all(seed)  # augment() uses CUDA RNG on GPU; seed it too
 
-        model, tokenizer = load_clip(clip_model, device, clip_model_path)
-        target = _encode_text(model, tokenizer, prompt, device)
-        negative_target = (
-            _encode_text(model, tokenizer, negative_prompt, device)
-            if negative_prompt.strip() else None
-        )
+        # ComfyUI executes nodes inside torch.inference_mode(), which forbids autograd
+        # entirely — tensors created under it are "inference tensors" that cannot be
+        # backpropagated through, even with enable_grad(). DAS is an optimizer, so we
+        # must exit inference_mode AND enable grad around everything that creates tensors
+        # (including the CLIP load, so its cached weights are normal, backward-capable
+        # tensors rather than inference tensors).
+        with torch.inference_mode(False), torch.enable_grad():
+            model, tokenizer = load_clip(clip_model, device, clip_model_path)
+            target = _encode_text(model, tokenizer, prompt, device)
+            negative_target = (
+                _encode_text(model, tokenizer, negative_prompt, device)
+                if negative_prompt.strip() else None
+            )
 
-        # NOTE: do NOT wrap this in torch.no_grad(). DAS backpropagates the CLIP
-        # score through the (frozen) image tower into the image parameters, so the
-        # forward graph through CLIP must be retained even though CLIP weights are frozen.
-        def embed_image(views):
-            return model.get_image_features(pixel_values=preprocess_for_clip(views))
+            # NOTE: do NOT wrap this in torch.no_grad(). DAS backpropagates the CLIP
+            # score through the (frozen) image tower into the image parameters, so the
+            # forward graph through CLIP must be retained even though CLIP weights are frozen.
+            def embed_image(views):
+                return model.get_image_features(pixel_values=preprocess_for_clip(views))
 
-        # Cap the parameterization scale at 512 so non-power-of-two sizes (e.g. 768)
-        # don't blow the top scale up to 1024x1024; the image still renders at width x height.
-        max_res = min(max(width, height), 512)
-        msi = MultiScaleImage(height=height, width=width, max_res=max_res).to(device)
-        synthesize(
-            msi, embed_image, target, negative_target=negative_target,
-            iterations=iterations, learning_rate=learning_rate,
-            augmentations=16 if augmentation else 1, neg_weight=0.3,
-        )
+            # Cap the parameterization scale at 512 so non-power-of-two sizes (e.g. 768)
+            # don't blow the top scale up to 1024x1024; the image still renders at width x height.
+            max_res = min(max(width, height), 512)
+            msi = MultiScaleImage(height=height, width=width, max_res=max_res).to(device)
+            synthesize(
+                msi, embed_image, target, negative_target=negative_target,
+                iterations=iterations, learning_rate=learning_rate,
+                augmentations=16 if augmentation else 1, neg_weight=0.3,
+            )
 
-        with torch.no_grad():
-            rendered = msi.render().clamp(0.0, 1.0)  # [1,3,H,W]
-        image = rendered.permute(0, 2, 3, 1).contiguous().cpu()  # BHWC for ComfyUI
+            with torch.no_grad():
+                rendered = msi.render().clamp(0.0, 1.0)  # [1,3,H,W]
+            image = rendered.permute(0, 2, 3, 1).contiguous().cpu()  # BHWC for ComfyUI
+
         latent = self.image_to_latent(image, vae)
         return (image, latent)

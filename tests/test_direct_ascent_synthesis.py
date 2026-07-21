@@ -124,6 +124,29 @@ def test_synthesize_increases_similarity_to_target():
     assert after > before + 0.05  # optimization measurably improves the objective
 
 
+def test_optimization_survives_comfyui_inference_mode():
+    # ComfyUI runs nodes inside torch.inference_mode(), under which tensors cannot be
+    # backpropagated. The node exits it via `torch.inference_mode(False)` + enable_grad.
+    # This test reproduces that outer context and confirms the DAS optimization path
+    # (render -> augment -> embed -> loss -> backward) still works when wrapped that way.
+    def embed_image(views):
+        return views.mean(dim=[2, 3])  # [N, 3]
+
+    target = torch.tensor([[1.0, 0.0, 0.0]])
+
+    with torch.inference_mode():
+        # Without the inner `inference_mode(False)` this would raise
+        # "element 0 of tensors does not require grad and does not have a grad_fn".
+        with torch.inference_mode(False), torch.enable_grad():
+            msi = das.MultiScaleImage(height=32, width=32, max_res=32)
+            das.synthesize(
+                msi, embed_image, target, negative_target=None,
+                iterations=5, learning_rate=0.1, augmentations=2, neg_weight=0.3,
+            )
+            rendered = msi.render()
+    assert rendered.shape == (1, 3, 32, 32)
+
+
 def test_input_types_structure():
     it = das.DirectAscentSynthesisNode.INPUT_TYPES()
     req = it["required"]
