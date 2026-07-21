@@ -214,32 +214,33 @@ def synthesize(msi, adapters, targets, steps=150, learning_rate=0.2,
     optimizer = torch.optim.SGD(msi.parameters(), lr=learning_rate)
     weights = torch.tensor([float(w) for w, _ in targets])
     texts = [t for _, t in targets]
+    # Run the (frozen) CLIP forward in bf16 on CUDA — huge speedup on modern GPUs' tensor
+    # cores at no meaningful quality cost. bf16 activations also halve memory, so we can
+    # render once and back-prop the whole ensemble's summed loss in one pass.
+    device_type = "cuda" if any(p.is_cuda for p in msi.parameters()) else "cpu"
+    use_amp = device_type == "cuda"
 
     # Text embeddings are constant across steps; encode once, without building a graph.
     text_feats = []
-    with torch.no_grad():
+    with torch.no_grad(), torch.autocast(device_type=device_type, dtype=torch.bfloat16, enabled=use_amp):
         for adapter in adapters:
-            text_feats.append(F.normalize(adapter.encode_text(texts), dim=-1))  # [T, D]
+            text_feats.append(F.normalize(adapter.encode_text(texts).float(), dim=-1))  # [T, D]
 
     for step in range(steps):
         optimizer.zero_grad()
-        last_image = None
-        # Accumulate gradients one model at a time, freeing each model's graph after its
-        # backward, so peak VRAM is a single CLIP's activations rather than all summed.
-        # This matters because the ensemble can include large ViT-L/14 and ViT-H/14. The
-        # per-model gradients sum in .grad, which equals the gradient of the summed loss.
-        for adapter, tf in zip(adapters, text_feats):
-            image = msi.render()  # [1, 3, canvas, canvas]
-            views = make_augmentations(image, num_augmentations, jitter=jitter, noise=noise, crop=crop)
-            emb = F.normalize(adapter.encode_image(views), dim=-1)  # [N, D]
-            scores = emb @ tf.t()  # [N, T]
-            w = weights.to(scores.device, scores.dtype).view(1, -1)
-            loss = -(scores * w).mean()
-            loss.backward()
-            last_image = image.detach()
+        image = msi.render()  # [1, 3, canvas, canvas], fp32
+        total_loss = 0.0
+        with torch.autocast(device_type=device_type, dtype=torch.bfloat16, enabled=use_amp):
+            for adapter, tf in zip(adapters, text_feats):
+                views = make_augmentations(image, num_augmentations, jitter=jitter, noise=noise, crop=crop)
+                emb = F.normalize(adapter.encode_image(views).float(), dim=-1)  # [N, D]
+                scores = emb @ tf.t()  # [N, T]
+                w = weights.to(scores.device, scores.dtype).view(1, -1)
+                total_loss = total_loss - (scores * w).mean()
+        total_loss.backward()
         optimizer.step()
         if on_step is not None:
-            on_step(step, last_image)
+            on_step(step, image.detach())
     return msi
 
 
