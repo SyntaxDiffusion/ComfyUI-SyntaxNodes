@@ -46,6 +46,7 @@ _NODE_SPECS = [
     ("sdcn_feedback_animation", [("SDCNFeedbackAnimation", "SDCNFeedbackAnimation", "SD-CN Feedback Animation")]),
     ("sdcn_feedback_animation_audio", [("SDCNFeedbackAnimationAudio", "SDCNFeedbackAnimationAudio", "SD-CN Feedback Animation (Audio Reactive)")]),
     ("syntax_feedback_sampler", [("SyntaxFeedbackSampler", "SyntaxFeedbackSampler", "Feedback Sampler (Prompt Scheduled)")]),
+    ("direct_ascent_synthesis_node", [("DirectAscentSynthesisNode", "DirectAscentSynthesisNode", "Direct Ascent Synthesis (SD1.5)")]),
 ]
 
 for _module_name, _classes in _NODE_SPECS:
