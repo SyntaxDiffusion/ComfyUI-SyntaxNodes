@@ -27,7 +27,7 @@ _CLIP_MODEL_MAP = {
 
 
 def build_scales(max_res):
-    """Powers of two from 1 up to the next power of two >= max_res (capped at max_res's octave)."""
+    """Powers of two [1, 2, 4, ..., top] where top is the smallest power of two >= max_res."""
     max_res = max(1, int(max_res))
     top = 1 << (max_res - 1).bit_length()  # smallest power of two >= max_res
     scales = []
@@ -52,9 +52,10 @@ class MultiScaleImage(nn.Module):
 
     def render(self):
         """Return the synthesized image as [1, 3, H, W] in [0, 1]."""
-        acc = torch.zeros(1, 3, self.height, self.width, device=self.layers[0].device)
-        for layer in self.layers:
-            acc = acc + F.interpolate(
+        acc = sum(
+            F.interpolate(
                 layer, size=(self.height, self.width), mode="bilinear", align_corners=False
             )
+            for layer in self.layers
+        )
         return torch.sigmoid(acc)
