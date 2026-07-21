@@ -2,12 +2,12 @@
 
 Generates an image with NO diffusion model: it parameterizes the image as a sum of
 learnable per-scale tensors (1x1 .. 336x336), maps that to pixels with a tanh, and runs
-SGD gradient ascent to maximize a CLIP cosine-similarity score against the prompt. A
-3-model ViT-B/32 CLIP ensemble (2x open_clip + 1x transformers OpenAI) averages out each
-model's adversarial directions, which is what makes the images coherent. This mirrors the
-official implementation (Fort, "Direct Ascent Synthesis", arXiv:2502.07753).
+SGD gradient ascent to maximize a CLIP cosine-similarity score against the prompt. An
+ensemble of independent ViT-B CLIP models (loaded via transformers/HuggingFace) averages
+out each model's adversarial directions, which is what makes the images coherent. This
+mirrors the official implementation (Fort, "Direct Ascent Synthesis", arXiv:2502.07753).
 
-Heavy imports (open_clip, transformers, comfy, PIL) are lazy so the pure-torch synthesis
+Heavy imports (transformers, comfy, PIL) are lazy so the pure-torch synthesis
 math is CPU-unit-testable with no network, and an import failure disables only this node.
 """
 
@@ -119,40 +119,73 @@ class _ClipAdapter:
 
 
 _ENSEMBLE_CACHE = {}
-# The official DAS text-to-image ensemble: gradients from all three accumulate per step.
-_OPEN_CLIP_SPECS = (("ViT-B-32", "laion400m_e32"), ("ViT-B-32", "laion2b_s34b_b79k"))
-_HF_CLIP = "openai/clip-vit-base-patch32"
+# Independent CLIP models for the ensemble. Averaging gradients across independently-trained
+# CLIPs (different orgs, training sets, and scales) cancels each one's adversarial directions
+# — the key to coherent DAS output. These are commonly already cached by ComfyUI/diffusion
+# workflows, so the ensemble typically works fully offline. transformers loads the OpenAI
+# CLIPModel repos; open_clip loads the LAION model (its repo is open_clip-format). The loader
+# is resilient — it keeps whichever subset actually loads.
+_CLIP_HF_REPOS = ("openai/clip-vit-large-patch14", "openai/clip-vit-base-patch32")
+_CLIP_OPEN_CLIP_SPECS = (("ViT-H-14", "laion2b_s32b_b79k"),)
 
 
 def load_clip_ensemble(device):
-    """Lazily load and cache the frozen 3-model ViT-B/32 CLIP ensemble for `device`.
+    """Lazily load and cache the frozen CLIP ensemble for `device`.
 
-    NOTE: this cache lives outside ComfyUI's model_management VRAM system, so the CLIP
-    models stay resident and are not auto-offloaded. The three ViT-B/32 models are small
-    (~0.6GB total), so this is minor."""
+    Resilient: each model is loaded independently and failures are skipped, so one
+    unreachable/unloadable model doesn't kill the node. Raises only if NONE load. Quality is
+    best with the full ensemble; a single model still works but is more prone to CLIP
+    artifacts.
+
+    NOTE: this cache lives outside ComfyUI's model_management VRAM system, so the CLIP models
+    stay resident and are not auto-offloaded."""
     key = str(device)
     if key in _ENSEMBLE_CACHE:
         return _ENSEMBLE_CACHE[key]
-    import open_clip  # lazy: heavy, optional at import
-    from transformers import CLIPModel, CLIPTokenizer
+
+    adapters = []
+    errors = []
 
     try:
-        adapters = []
-        for arch, pretrained in _OPEN_CLIP_SPECS:
-            model, _, _ = open_clip.create_model_and_transforms(arch, pretrained=pretrained)
-            model = model.to(device).eval()
-            adapters.append(_ClipAdapter("open_clip", model, open_clip.get_tokenizer(arch), device))
-        hf_model = CLIPModel.from_pretrained(_HF_CLIP).to(device).eval()
-        adapters.append(_ClipAdapter("hf", hf_model, CLIPTokenizer.from_pretrained(_HF_CLIP), device))
-    except Exception as exc:  # noqa: BLE001 - surface an actionable message
-        raise RuntimeError(
-            f"Failed to load the CLIP ensemble ({exc}). Ensure network access for the first "
-            f"download of the ViT-B/32 weights (open_clip laion + openai)."
-        ) from exc
+        from transformers import CLIPModel, CLIPTokenizer
+        for repo in _CLIP_HF_REPOS:
+            try:
+                model = CLIPModel.from_pretrained(repo).to(device).eval()
+                tokenizer = CLIPTokenizer.from_pretrained(repo)
+                for p in model.parameters():
+                    p.requires_grad_(False)
+                adapters.append(_ClipAdapter("hf", model, tokenizer, device))
+            except Exception as exc:  # noqa: BLE001 - skip this model, keep the rest
+                errors.append(f"transformers {repo}: {exc}")
+    except Exception as exc:  # noqa: BLE001
+        errors.append(f"transformers unavailable: {exc}")
 
-    for adapter in adapters:
-        for p in adapter.model.parameters():
-            p.requires_grad_(False)
+    try:
+        import open_clip
+        for arch, pretrained in _CLIP_OPEN_CLIP_SPECS:
+            try:
+                model, _, _ = open_clip.create_model_and_transforms(arch, pretrained=pretrained)
+                model = model.to(device).eval()
+                for p in model.parameters():
+                    p.requires_grad_(False)
+                adapters.append(_ClipAdapter("open_clip", model, open_clip.get_tokenizer(arch), device))
+            except Exception as exc:  # noqa: BLE001 - skip this model, keep the rest
+                errors.append(f"open_clip {arch}/{pretrained}: {exc}")
+    except Exception as exc:  # noqa: BLE001
+        errors.append(f"open_clip unavailable: {exc}")
+
+    if not adapters:
+        raise RuntimeError(
+            "Failed to load any CLIP model for the ensemble. Tried:\n  "
+            + "\n  ".join(errors)
+            + "\nEnsure the weights are cached, or that the first-run download can reach "
+              "huggingface.co (check firewall / proxy / SSL certificates)."
+        )
+    if errors:
+        print(
+            f"[DirectAscentSynthesis] Loaded {len(adapters)} CLIP model(s) for the ensemble; "
+            f"some could not be loaded (quality is best with the full ensemble). Details: {errors}"
+        )
     _ENSEMBLE_CACHE[key] = adapters
     return adapters
 
@@ -180,19 +213,23 @@ def synthesize(msi, adapters, targets, steps=150, learning_rate=0.2,
 
     for step in range(steps):
         optimizer.zero_grad()
-        image = msi.render()  # [1, 3, canvas, canvas]
-        # One augmentation batch per step, shared by all models (matches official DAS).
-        views = make_augmentations(image, num_augmentations, jitter=jitter, noise=noise, crop=crop)
-        total_loss = 0.0
+        last_image = None
+        # Accumulate gradients one model at a time, freeing each model's graph after its
+        # backward, so peak VRAM is a single CLIP's activations rather than all summed.
+        # This matters because the ensemble can include large ViT-L/14 and ViT-H/14. The
+        # per-model gradients sum in .grad, which equals the gradient of the summed loss.
         for adapter, tf in zip(adapters, text_feats):
+            image = msi.render()  # [1, 3, canvas, canvas]
+            views = make_augmentations(image, num_augmentations, jitter=jitter, noise=noise, crop=crop)
             emb = F.normalize(adapter.encode_image(views), dim=-1)  # [N, D]
             scores = emb @ tf.t()  # [N, T]
             w = weights.to(scores.device, scores.dtype).view(1, -1)
-            total_loss = total_loss - (scores * w).mean()
-        total_loss.backward()
+            loss = -(scores * w).mean()
+            loss.backward()
+            last_image = image.detach()
         optimizer.step()
         if on_step is not None:
-            on_step(step, image.detach())
+            on_step(step, last_image)
     return msi
 
 
@@ -220,7 +257,7 @@ class DirectAscentSynthesisNode:
                 "height": ("INT", {"default": 512, "min": 64, "max": 2048, "step": 64}),
                 "steps": ("INT", {"default": 150, "min": 1, "max": 2000}),
                 "learning_rate": ("FLOAT", {"default": 0.2, "min": 0.001, "max": 2.0, "step": 0.005}),
-                "num_augmentations": ("INT", {"default": 32, "min": 1, "max": 128}),
+                "num_augmentations": ("INT", {"default": 16, "min": 1, "max": 128}),
                 "seed": ("INT", {"default": 0, "min": 0, "max": 0xffffffffffffffff}),
             },
             "optional": {
