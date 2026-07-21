@@ -98,3 +98,27 @@ def test_augment_is_differentiable():
     views = das.augment(img, k=3)
     views.mean().backward()
     assert img.grad is not None  # crops + flips keep gradients flowing
+
+
+def test_synthesize_increases_similarity_to_target():
+    torch.manual_seed(0)
+    # Fake CLIP: embed = mean color of each view (3-dim). Target = pure red.
+    def embed_image(views):
+        return views.mean(dim=[2, 3])  # [N, 3]
+
+    target = torch.tensor([[1.0, 0.0, 0.0]])
+
+    def score(msi):
+        emb = embed_image(das.augment(msi.render(), k=2))
+        emb = torch.nn.functional.normalize(emb, dim=-1)
+        t = torch.nn.functional.normalize(target, dim=-1)
+        return (emb @ t.t()).mean().item()
+
+    msi = das.MultiScaleImage(height=32, width=32, max_res=32)
+    before = score(msi)
+    das.synthesize(
+        msi, embed_image, target, negative_target=None,
+        iterations=40, learning_rate=0.1, augmentations=2, neg_weight=0.3,
+    )
+    after = score(msi)
+    assert after > before + 0.05  # optimization measurably improves the objective

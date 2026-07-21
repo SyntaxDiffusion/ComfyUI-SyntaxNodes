@@ -99,3 +99,28 @@ def augment(image, k):
             view = torch.flip(view, dims=[3])
         views.append(view)
     return torch.cat(views, dim=0).clamp(0.0, 1.0)
+
+
+def synthesize(msi, embed_image, target, negative_target=None,
+               iterations=300, learning_rate=0.03, augmentations=4, neg_weight=0.3):
+    """Run Adam gradient ascent on the CLIP objective, mutating msi's parameters in place.
+
+    embed_image: callable [N,3,H,W] -> [N,D] (frozen CLIP image tower).
+    target / negative_target: L2-normalized text embeddings, shape [1,D] (or None for neg).
+    Maximizes cos(img, target) - neg_weight * cos(img, negative_target).
+    """
+    optimizer = torch.optim.Adam(msi.parameters(), lr=learning_rate)
+    target = F.normalize(target, dim=-1)
+    if negative_target is not None:
+        negative_target = F.normalize(negative_target, dim=-1)
+
+    for _ in range(iterations):
+        optimizer.zero_grad()
+        views = augment(msi.render(), k=augmentations)
+        emb = F.normalize(embed_image(views), dim=-1)
+        loss = -(emb @ target.t()).mean()
+        if negative_target is not None:
+            loss = loss + neg_weight * (emb @ negative_target.t()).mean()
+        loss.backward()
+        optimizer.step()
+    return msi
