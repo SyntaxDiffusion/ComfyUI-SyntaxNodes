@@ -91,3 +91,10 @@ def test_augment_returns_k_views_of_clip_size():
     views = das.augment(img, k=4)
     assert views.shape == (4, 3, das._CLIP_RES, das._CLIP_RES)
     assert float(views.min()) >= 0.0 and float(views.max()) <= 1.0
+
+
+def test_augment_is_differentiable():
+    img = torch.rand(1, 3, 64, 64, requires_grad=True)
+    views = das.augment(img, k=3)
+    views.mean().backward()
+    assert img.grad is not None  # crops + flips keep gradients flowing

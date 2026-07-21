@@ -65,12 +65,17 @@ def preprocess_for_clip(image):
     """Resize a [B,3,H,W] image in [0,1] to CLIP input and apply CLIP normalization.
 
     Differentiable: uses F.interpolate and tensor arithmetic (not a PIL processor).
+    Skips the resize when the input is already at CLIP resolution (the common case
+    when called on augment() output) to keep the autograd graph lean.
     """
-    resized = F.interpolate(
-        image, size=(_CLIP_RES, _CLIP_RES), mode="bicubic", align_corners=False
-    ).clamp(0.0, 1.0)
-    mean = torch.tensor(_CLIP_MEAN, device=image.device).view(1, 3, 1, 1)
-    std = torch.tensor(_CLIP_STD, device=image.device).view(1, 3, 1, 1)
+    if image.shape[-2:] == (_CLIP_RES, _CLIP_RES):
+        resized = image.clamp(0.0, 1.0)
+    else:
+        resized = F.interpolate(
+            image, size=(_CLIP_RES, _CLIP_RES), mode="bicubic", align_corners=False
+        ).clamp(0.0, 1.0)
+    mean = torch.tensor(_CLIP_MEAN, dtype=image.dtype, device=image.device).view(1, 3, 1, 1)
+    std = torch.tensor(_CLIP_STD, dtype=image.dtype, device=image.device).view(1, 3, 1, 1)
     return (resized - mean) / std
 
 
@@ -79,8 +84,9 @@ def augment(image, k):
 
     Upscales the image ~14% then takes k random CLIP_RES crops; each view is randomly
     horizontally flipped. Cropping is slicing and flip is torch.flip, so gradients flow.
+    Assumes a single image (batch size 1); output is [k, 3, CLIP_RES, CLIP_RES].
     """
-    b, c, h, w = image.shape
+    assert k >= 1, "augment requires k >= 1"
     up = int(_CLIP_RES * 1.14)
     base = F.interpolate(image, size=(up, up), mode="bilinear", align_corners=False)
     span = up - _CLIP_RES
