@@ -48,6 +48,14 @@ _NODE_SPECS = [
     ("syntax_feedback_sampler", [("SyntaxFeedbackSampler", "SyntaxFeedbackSampler", "Feedback Sampler (Prompt Scheduled)")]),
     ("direct_ascent_synthesis_node", [("DirectAscentSynthesisNode", "DirectAscentSynthesisNode", "Direct Ascent Synthesis (SD1.5)")]),
     ("das_animation_node", [("DASAnimationNode", "DASAnimationNode", "DAS 3D Animation")]),
+    ("idv2v_nodes", [("IDV2VToVideo", "IDV2VToVideo", "IDV2V To Video (Wan I2V+VACE)")]),
+    ("idv2v_prep_nodes", [
+        ("IDV2VForegroundOnGray", "IDV2VForegroundOnGray", "IDV2V Foreground on Gray"),
+        ("IDV2VClipSchedule", "IDV2VClipSchedule", "IDV2V Clip Schedule"),
+        ("IDV2VClipSlice", "IDV2VClipSlice", "IDV2V Clip Slice"),
+        ("IDV2VStitchClips", "IDV2VStitchClips", "IDV2V Stitch Clips"),
+        ("IDV2VSpliceFrame", "IDV2VSpliceFrame", "IDV2V Splice Frame (I2V Anchor)"),
+    ]),
 ]
 
 for _module_name, _classes in _NODE_SPECS:

@@ -512,6 +512,96 @@ a beautiful sunrise over mountains | a bright noon sky | a golden sunset | a sta
 
 ---
 
+## ID-V2V (Identity-Preserving Video-to-Video)
+
+A native ComfyUI port of **ID-V2V** by Eyeline Labs / Netflix (SIGGRAPH Asia 2026): identity-preserving video **restylization** and **relighting**. You stylize (or relight) a single frame with any image model you like, and ID-V2V propagates that exact look across the whole video while keeping the subject's identity and motion locked to the source. Under the hood it is a fused Wan2.1 **I2V-14B + VACE-14B** fine-tune: the stylized first frame drives the I2V branch (with SVI anti-drift reference padding), while a foreground-on-gray condition video drives the VACE branch.
+
+All ID-V2V nodes live under **SyntaxNodes/IDV2V**. An example workflow ships in `example_workflows/idv2v_restylization.json`.
+
+### Model download and conversion
+
+1. Download the research checkpoint (~72 GB):
+
+   ```
+   hf download Eyeline-Labs/ID-V2V idv2v.pth
+   ```
+
+2. Convert it once into a ComfyUI-loadable safetensors file (run from this pack's folder, i.e. `custom_nodes/ComfyUI-SyntaxNodes`):
+
+   ```
+   python -m idv2v.convert --input idv2v.pth --output-dir <ComfyUI>/models/diffusion_models --dtype bf16
+   ```
+
+   Add `--fp8` to also cast the transformer block linears to float8_e4m3fn for a much smaller file (see VRAM notes below). The output is `models/diffusion_models/idv2v_fused.safetensors`; conversion prints an `in_dim` sanity check and needs roughly as much free RAM as the output file size (~28 GB for bf16).
+
+3. Load it with the **native "Load Diffusion Model" (UNETLoader) node** — no custom loader needed. Importing this pack registers the ID-V2V model config into ComfyUI's model-detection list, so the fused file is recognized automatically (stock Wan/VACE checkpoints are unaffected).
+
+### Required auxiliary models (standard Wan2.1 files)
+
+If you already run Wan2.1 in ComfyUI you have all of these:
+
+| Model | Folder | Typical file |
+| --- | --- | --- |
+| umt5-xxl text encoder | `models/text_encoders/` | `umt5_xxl_fp8_e4m3fn_scaled.safetensors` (CLIPLoader, type `wan`) |
+| Wan2.1 VAE | `models/vae/` | `wan_2.1_vae.safetensors` |
+| CLIP vision (open-clip-xlm-roberta) | `models/clip_vision/` | `clip_vision_h.safetensors` |
+
+### Restylization workflow
+
+1. Pick the first frame of your video and stylize it with any image workflow (Flux, SDXL img2img, Qwen edit — anything).
+2. Get a per-frame person mask from your favorite segmentation pack (SAM2/SAM3, Segment Anything, etc.). A single mask broadcasts to all frames if the subject barely moves.
+3. Source frames + mask → **IDV2V Foreground on Gray** — replicates the paper's preprocessing exactly: foreground pixels kept, background flat gray 127, hard binary mask. Optional `fill_holes` / `close_kernel=10` / `bridge_kernel=15` replicate the paper's mask cleanup for raw/noisy masks.
+4. Wire **IDV2V To Video (Wan I2V+VACE)**: positive + negative conditioning, Wan VAE, `stylized_first_frame`, the gray-background frames as `control_video`, and (recommended) the CLIP Vision encode of the stylized frame into `clip_vision_output`.
+5. Its `positive` / `negative` / `latent` outputs go straight into a **KSampler**, then **VAE Decode** and your video-save node of choice (VHS Video Combine or Save Animated WEBP).
+
+### Relighting workflow
+
+Same graph, but skip the masking: feed the **raw source video** directly as `control_video` (no `IDV2V Foreground on Gray`), and use a relit first frame as `stylized_first_frame`. The model transfers the new lighting while the full-frame control video pins the content.
+
+### Keyframe pinning
+
+To pin the look at specific points mid-video, connect `keyframe_images` (an IMAGE batch of stylized frames) and set `keyframe_indices` to matching comma-separated frame indices, e.g. `20,40,60` (each index must be >= 1 — frame 0 is already anchored by the I2V branch). Each keyframe replaces the control-video frame at its index and its VACE mask is forced black (= keep verbatim).
+
+### Long videos (more than 81 frames)
+
+ID-V2V generates 81-frame clips with a 1-frame overlap stride (last clip anchored to the video end; e.g. 222 frames → clips (0,81), (80,161), (141,222)). The chain:
+
+1. **IDV2V Clip Schedule** (`total_frames`, `frames_per_clip=81`) → `schedule_json` + `num_clips`.
+2. Per clip *i*: **IDV2V Clip Slice** (`schedule_json`, `clip_index=i`) cuts the condition frames (and masks) for that window.
+3. Sample the clip with **IDV2V To Video** + KSampler as above. For clip *i* > 0:
+   * `stylized_first_frame` = **IDV2V Splice Frame (I2V Anchor)** applied to the *previous generated clip* with `next_clip_index=i` (the frame where the next window starts);
+   * `svi_ref_frame` = the **original** stylized first frame (keeps the SVI anti-drift reference constant across clips).
+4. Chain **IDV2V Stitch Clips** to reassemble, feeding each Clip Slice's `overlap_with_prev` as `overlap` (the later clip's frames win in the overlap).
+
+### Recommended settings (paper defaults)
+
+* **ModelSamplingSD3** shift **5.0** (also the registered default for the fused model, so the node is optional).
+* KSampler: **cfg 5.0**, **30 steps**, `euler` / `simple`.
+* `length` **81** (must be 4k+1), 832x480 or other Wan2.1 resolutions.
+* `ref_pad_mode` **svi_full** (SVI anti-drift padding on).
+* Negative prompt: the standard Wan2.1 Chinese quality prompt:
+
+  ```
+  色调艳丽，过曝，静态，细节模糊不清，字幕，风格，作品，画作，画面，静止，整体发灰，最差质量，低质量，JPEG压缩残留，丑陋的，残缺的，多余的手指，画得不好的手部，画得不好的脸部，畸形的，毁容的，形态畸形的肢体，手指融合，静止不动的画面，杂乱的背景，三条腿，背景人很多，倒着走
+  ```
+
+### VRAM notes
+
+This is a 14B model with VACE blocks on top — the bf16 conversion is ~28 GB of weights. Options, roughly in order of preference:
+
+* Convert with `--fp8`: transformer block linears stored as float8_e4m3fn (~half the size); load with UNETLoader `weight_dtype` left on `default`.
+* ComfyUI's native offloading handles the rest automatically; add `--lowvram` / `--novram` launch flags if you still run out.
+* 24 GB cards are workable with fp8 + offloading at 832x480x81; smaller cards should reduce resolution/length.
+
+### Caveats
+
+* This is a **research port**. Running VACE conditioning on an I2V-mode Wan model is a custom runtime extension that stock ComfyUI does not do — the model class and forward pass are extended by this pack at load time.
+* The conditioning math (I2V mask packing, SVI padding, VACE 96-channel context, clip scheduling) is validated by unit tests against the paper repo's math, but outputs are **not guaranteed bit-exact** with the reference DiffSynth implementation.
+* The fp8 conversion stores raw float8 weights without per-tensor scales (same convention as other community Wan fp8 files); expect a small quality delta versus bf16.
+* End-to-end behavior against the full 72 GB checkpoint depends on your conversion run — the converter prints sanity checks; please open an issue with the log if detection or loading misbehaves.
+
+---
+
 ## Credits
 
 *   **[FizzNodes](https://github.com/FizzleDorf/ComfyUI_FizzNodes)** by FizzleDorf — the batch prompt scheduling in this pack (schedule parsing, prompt interpolation, and batch conditioning in `syntax_schedule/`) is ported from FizzNodes' BatchPromptSchedule, with added support for variable-length text encoders. These nodes in turn build on the [Deforum](https://github.com/deforum-art/sd-webui-deforum) A1111 extension.
