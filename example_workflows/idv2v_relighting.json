@@ -1,0 +1,324 @@
+{
+  "last_node_id": 18,
+  "last_link_id": 22,
+  "nodes": [
+    {
+      "id": 1,
+      "type": "UNETLoader",
+      "pos": [40, 40],
+      "size": [340, 82],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {"name": "MODEL", "type": "MODEL", "links": [1], "slot_index": 0}
+      ],
+      "title": "Load Diffusion Model (ID-V2V fused)",
+      "properties": {"Node name for S&R": "UNETLoader"},
+      "widgets_values": ["idv2v_fused.safetensors", "default"]
+    },
+    {
+      "id": 2,
+      "type": "ModelSamplingSD3",
+      "pos": [420, 40],
+      "size": [280, 58],
+      "flags": {},
+      "order": 7,
+      "mode": 0,
+      "inputs": [
+        {"name": "model", "type": "MODEL", "link": 1}
+      ],
+      "outputs": [
+        {"name": "MODEL", "type": "MODEL", "links": [2], "slot_index": 0}
+      ],
+      "title": "ModelSamplingSD3 (shift 5)",
+      "properties": {"Node name for S&R": "ModelSamplingSD3"},
+      "widgets_values": [5.0]
+    },
+    {
+      "id": 3,
+      "type": "CLIPLoader",
+      "pos": [40, 180],
+      "size": [340, 106],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {"name": "CLIP", "type": "CLIP", "links": [3, 4], "slot_index": 0}
+      ],
+      "title": "Load CLIP (Wan umt5-xxl)",
+      "properties": {"Node name for S&R": "CLIPLoader"},
+      "widgets_values": ["umt5_xxl_fp8_e4m3fn_scaled.safetensors", "wan", "default"]
+    },
+    {
+      "id": 4,
+      "type": "CLIPTextEncode",
+      "pos": [420, 160],
+      "size": [400, 160],
+      "flags": {},
+      "order": 8,
+      "mode": 0,
+      "inputs": [
+        {"name": "clip", "type": "CLIP", "link": 3}
+      ],
+      "outputs": [
+        {"name": "CONDITIONING", "type": "CONDITIONING", "links": [5], "slot_index": 0}
+      ],
+      "title": "Positive Prompt (describe the RELIT scene)",
+      "properties": {"Node name for S&R": "CLIPTextEncode"},
+      "widgets_values": ["Two young women with voluminous, tightly curled hair and clear complexions share intense, continuous laughter, their wide smiles and crinkled eyes reflecting genuine joy. They sit side-by-side on a plain floor, leaning against an undecorated wall rendered in muted blue-gray by the scene's pervasive cool-toned, blue-cyan lighting. The woman on the left, with dark brown hair and a warmer skin tone, wears a white button-down over her skin, her right arm resting on her knee, shifting her head to look at her friend. The woman on the right, with lighter reddish-brown hair and a black tank top under her slipping white shirt, moves her hands, turns to her friend, then tilts her head back, eyes closing briefly in amusement. This moderate, frontal lighting casts subtle highlights and soft shadows, creating a calm, dreamlike, and distinct nocturnal mood."]
+    },
+    {
+      "id": 5,
+      "type": "CLIPTextEncode",
+      "pos": [420, 360],
+      "size": [400, 160],
+      "flags": {},
+      "order": 9,
+      "mode": 0,
+      "inputs": [
+        {"name": "clip", "type": "CLIP", "link": 4}
+      ],
+      "outputs": [
+        {"name": "CONDITIONING", "type": "CONDITIONING", "links": [6], "slot_index": 0}
+      ],
+      "title": "Negative Prompt (Wan2.1 default)",
+      "properties": {"Node name for S&R": "CLIPTextEncode"},
+      "widgets_values": ["色调艳丽，过曝，静态，细节模糊不清，字幕，风格，作品，画作，画面，静止，整体发灰，最差质量，低质量，JPEG压缩残留，丑陋的，残缺的，多余的手指，画得不好的手部，画得不好的脸部，畸形的，毁容的，形态畸形的肢体，手指融合，静止不动的画面，杂乱的背景，三条腿，背景人很多，倒着走"]
+    },
+    {
+      "id": 6,
+      "type": "VAELoader",
+      "pos": [40, 340],
+      "size": [340, 58],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {"name": "VAE", "type": "VAE", "links": [7, 8], "slot_index": 0}
+      ],
+      "title": "Load VAE (Wan 2.1)",
+      "properties": {"Node name for S&R": "VAELoader"},
+      "widgets_values": ["wan_2.1_vae.safetensors"]
+    },
+    {
+      "id": 7,
+      "type": "CLIPVisionLoader",
+      "pos": [40, 450],
+      "size": [340, 58],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {"name": "CLIP_VISION", "type": "CLIP_VISION", "links": [9], "slot_index": 0}
+      ],
+      "title": "Load CLIP Vision (Wan)",
+      "properties": {"Node name for S&R": "CLIPVisionLoader"},
+      "widgets_values": ["clip_vision_h.safetensors"]
+    },
+    {
+      "id": 8,
+      "type": "LoadImage",
+      "pos": [40, 560],
+      "size": [340, 314],
+      "flags": {},
+      "order": 4,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {"name": "IMAGE", "type": "IMAGE", "links": [10, 11], "slot_index": 0},
+        {"name": "MASK", "type": "MASK", "links": null, "slot_index": 1}
+      ],
+      "title": "Relit First Frame (edit frame 0 with any image editor, KEEP the whole scene)",
+      "properties": {"Node name for S&R": "LoadImage"},
+      "widgets_values": ["idv2v_relight_first_frame.png", "image"]
+    },
+    {
+      "id": 9,
+      "type": "CLIPVisionEncode",
+      "pos": [420, 570],
+      "size": [290, 78],
+      "flags": {},
+      "order": 10,
+      "mode": 0,
+      "inputs": [
+        {"name": "clip_vision", "type": "CLIP_VISION", "link": 9},
+        {"name": "image", "type": "IMAGE", "link": 10}
+      ],
+      "outputs": [
+        {"name": "CLIP_VISION_OUTPUT", "type": "CLIP_VISION_OUTPUT", "links": [12], "slot_index": 0}
+      ],
+      "title": "CLIP Vision Encode (first frame)",
+      "properties": {"Node name for S&R": "CLIPVisionEncode"},
+      "widgets_values": ["none"]
+    },
+    {
+      "id": 10,
+      "type": "LoadVideo",
+      "pos": [40, 920],
+      "size": [340, 100],
+      "flags": {},
+      "order": 5,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {"name": "VIDEO", "type": "VIDEO", "links": [13], "slot_index": 0}
+      ],
+      "title": "Load Source Video",
+      "properties": {"Node name for S&R": "LoadVideo"},
+      "widgets_values": ["idv2v_relight_source.mp4"]
+    },
+    {
+      "id": 11,
+      "type": "GetVideoComponents",
+      "pos": [420, 920],
+      "size": [250, 106],
+      "flags": {},
+      "order": 11,
+      "mode": 0,
+      "inputs": [
+        {"name": "video", "type": "VIDEO", "link": 13}
+      ],
+      "outputs": [
+        {"name": "images", "type": "IMAGE", "links": [14], "slot_index": 0},
+        {"name": "audio", "type": "AUDIO", "links": null, "slot_index": 1},
+        {"name": "fps", "type": "FLOAT", "links": null, "slot_index": 2},
+        {"name": "bit_depth", "type": "INT", "links": null, "slot_index": 3}
+      ],
+      "title": "Source frames = raw VACE control (relighting: NO masking, NO preprocessing)",
+      "properties": {"Node name for S&R": "GetVideoComponents"},
+      "widgets_values": []
+    },
+    {
+      "id": 14,
+      "type": "IDV2VToVideo",
+      "pos": [880, 300],
+      "size": [360, 380],
+      "flags": {},
+      "order": 12,
+      "mode": 0,
+      "inputs": [
+        {"name": "positive", "type": "CONDITIONING", "link": 5},
+        {"name": "negative", "type": "CONDITIONING", "link": 6},
+        {"name": "vae", "type": "VAE", "link": 7},
+        {"name": "stylized_first_frame", "type": "IMAGE", "link": 11},
+        {"name": "control_video", "type": "IMAGE", "link": 14},
+        {"name": "clip_vision_output", "type": "CLIP_VISION_OUTPUT", "link": 12},
+        {"name": "control_masks", "type": "MASK", "link": null},
+        {"name": "keyframe_images", "type": "IMAGE", "link": null},
+        {"name": "svi_ref_frame", "type": "IMAGE", "link": null}
+      ],
+      "outputs": [
+        {"name": "positive", "type": "CONDITIONING", "links": [17], "slot_index": 0},
+        {"name": "negative", "type": "CONDITIONING", "links": [18], "slot_index": 1},
+        {"name": "latent", "type": "LATENT", "links": [19], "slot_index": 2}
+      ],
+      "title": "IDV2V To Video (Wan I2V+VACE)",
+      "properties": {"Node name for S&R": "IDV2VToVideo"},
+      "widgets_values": [832, 480, 81, 1, "", 1.0, "svi_full"]
+    },
+    {
+      "id": 15,
+      "type": "KSampler",
+      "pos": [1300, 300],
+      "size": [300, 262],
+      "flags": {},
+      "order": 13,
+      "mode": 0,
+      "inputs": [
+        {"name": "model", "type": "MODEL", "link": 2},
+        {"name": "positive", "type": "CONDITIONING", "link": 17},
+        {"name": "negative", "type": "CONDITIONING", "link": 18},
+        {"name": "latent_image", "type": "LATENT", "link": 19}
+      ],
+      "outputs": [
+        {"name": "LATENT", "type": "LATENT", "links": [20], "slot_index": 0}
+      ],
+      "properties": {"Node name for S&R": "KSampler"},
+      "widgets_values": [123, "fixed", 30, 5.0, "euler", "simple", 1.0]
+    },
+    {
+      "id": 16,
+      "type": "VAEDecode",
+      "pos": [1660, 300],
+      "size": [210, 46],
+      "flags": {},
+      "order": 14,
+      "mode": 0,
+      "inputs": [
+        {"name": "samples", "type": "LATENT", "link": 20},
+        {"name": "vae", "type": "VAE", "link": 8}
+      ],
+      "outputs": [
+        {"name": "IMAGE", "type": "IMAGE", "links": [21], "slot_index": 0}
+      ],
+      "properties": {"Node name for S&R": "VAEDecode"},
+      "widgets_values": []
+    },
+    {
+      "id": 17,
+      "type": "CreateVideo",
+      "pos": [1660, 420],
+      "size": [270, 102],
+      "flags": {},
+      "order": 15,
+      "mode": 0,
+      "inputs": [
+        {"name": "images", "type": "IMAGE", "link": 21},
+        {"name": "audio", "type": "AUDIO", "link": null}
+      ],
+      "outputs": [
+        {"name": "VIDEO", "type": "VIDEO", "links": [22], "slot_index": 0}
+      ],
+      "properties": {"Node name for S&R": "CreateVideo"},
+      "widgets_values": [16.0, 8]
+    },
+    {
+      "id": 18,
+      "type": "SaveVideo",
+      "pos": [1660, 570],
+      "size": [320, 130],
+      "flags": {},
+      "order": 16,
+      "mode": 0,
+      "inputs": [
+        {"name": "video", "type": "VIDEO", "link": 22}
+      ],
+      "outputs": [],
+      "properties": {"Node name for S&R": "SaveVideo"},
+      "widgets_values": ["idv2v_smoke/relight", "auto", "auto"]
+    }
+  ],
+  "links": [
+    [1, 1, 0, 2, 0, "MODEL"],
+    [2, 2, 0, 15, 0, "MODEL"],
+    [3, 3, 0, 4, 0, "CLIP"],
+    [4, 3, 0, 5, 0, "CLIP"],
+    [5, 4, 0, 14, 0, "CONDITIONING"],
+    [6, 5, 0, 14, 1, "CONDITIONING"],
+    [7, 6, 0, 14, 2, "VAE"],
+    [8, 6, 0, 16, 1, "VAE"],
+    [9, 7, 0, 9, 0, "CLIP_VISION"],
+    [10, 8, 0, 9, 1, "IMAGE"],
+    [11, 8, 0, 14, 3, "IMAGE"],
+    [12, 9, 0, 14, 5, "CLIP_VISION_OUTPUT"],
+    [13, 10, 0, 11, 0, "VIDEO"],
+    [14, 11, 0, 14, 4, "IMAGE"],
+    [17, 14, 0, 15, 1, "CONDITIONING"],
+    [18, 14, 1, 15, 2, "CONDITIONING"],
+    [19, 14, 2, 15, 3, "LATENT"],
+    [20, 15, 0, 16, 0, "LATENT"],
+    [21, 16, 0, 17, 0, "IMAGE"],
+    [22, 17, 0, 18, 0, "VIDEO"]
+  ],
+  "groups": [],
+  "config": {},
+  "extra": {
+    "note": "ID-V2V RELIGHTING (validated end-to-end 2026-07-29): the raw source video is the VACE control - no masking, no preprocessing. Relight only the first frame in any image editor (keep the full scene), load it as the Relit First Frame, describe the relit scene in the positive prompt. Uses models/diffusion_models/idv2v_fused.safetensors from `python -m idv2v.convert`. Preloaded with the Eyeline-Labs test sample (idv2v_relight_source.mp4 / idv2v_relight_first_frame.png in the input folder). Paper settings: 832x480 (or 1280x720), 81 frames, 30 steps, cfg 5, shift 5, seed 123. For a fast smoke test drop to 480x272, 33 frames, 6 steps."
+  },
+  "version": 0.4
+}
