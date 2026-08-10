@@ -36,6 +36,8 @@ class SyntaxMiniMaxH3ContextToVideo:
             "optional": {
                 "first_frame": ("IMAGE",),
                 "last_frame": ("IMAGE",),
+                "ref_image_1": ("IMAGE", {"tooltip": "Identity reference (<Picture i>), like core ref2va — use for seed shots with no previous video"}),
+                "ref_image_2": ("IMAGE", {"tooltip": "Second identity reference (<Picture i>)"}),
                 "context_frames": ("IMAGE", {"tooltip": "Previous shot (whole clip is fine); the tail is kept, trimmed to the 17k+5 grid (22 frames pass untouched)"}),
                 "context_audio": ("AUDIO", {"tooltip": "Soundtrack aligned with context_frames"}),
                 "ref_audio": ("AUDIO",),
@@ -54,9 +56,9 @@ class SyntaxMiniMaxH3ContextToVideo:
                    "Reference the context as <Video 1> (and audio as <Audio 1>) in the prompt.")
 
     def build(self, clip, vae, audio_vae, prompt, width, height, length,
-              first_frame=None, last_frame=None, context_frames=None,
-              context_audio=None, ref_audio=None, context_size="match",
-              max_context_frames=22):
+              first_frame=None, last_frame=None, ref_image_1=None, ref_image_2=None,
+              context_frames=None, context_audio=None, ref_audio=None,
+              context_size="match", max_context_frames=22):
         # Lazy: inside ComfyUI these are already loaded; importing at module
         # top would boot the whole app during unit test collection.
         import comfy_extras.nodes_minimax_h3 as h3
@@ -80,6 +82,22 @@ class SyntaxMiniMaxH3ContextToVideo:
             keyframes.append({"resolved_frame_index": frame_count - 1, "image": img})
 
         ref_items, ref_blocks = [], []
+
+        # identity reference images: mirrors core ref2va (nodes_minimax_h3.py:218-232)
+        for img in (ref_image_1, ref_image_2):
+            if img is None:
+                continue
+            ih, iw = img.shape[1], img.shape[2]
+            if context_size == "match":
+                scale = min(1.0, math.sqrt((width * height) / (iw * ih)))
+            else:
+                scale = min(1.0, h3.REF_IMAGE_SHORT_EDGE / min(iw, ih))
+            tw = max(h3.CANVAS_MULTIPLE, round(iw * scale / h3.CANVAS_MULTIPLE) * h3.CANVAS_MULTIPLE)
+            th = max(h3.CANVAS_MULTIPLE, round(ih * scale / h3.CANVAS_MULTIPLE) * h3.CANVAS_MULTIPLE)
+            resized = h3._resize(img[:1], tw, th, "disabled")
+            ref_items.append({"type": "image", "data": resized})
+            ref_blocks.append({"kind": "image", "latent_h": th // 16, "latent_w": tw // 16,
+                               "latent": vae.encode(resized)})
 
         if context_frames is not None:
             vh, vw = context_frames.shape[1], context_frames.shape[2]

@@ -89,6 +89,7 @@ class B:
 
 CTX_INS = [("clip", "CLIP"), ("vae", "VAE"), ("audio_vae", "VAE"),
            ("first_frame", "IMAGE"), ("last_frame", "IMAGE"),
+           ("ref_image_1", "IMAGE"), ("ref_image_2", "IMAGE"),
            ("context_frames", "IMAGE"), ("context_audio", "AUDIO"),
            ("ref_audio", "AUDIO")]
 CTX_OUTS = [("positive", "CONDITIONING"), ("latent", "LATENT")]
