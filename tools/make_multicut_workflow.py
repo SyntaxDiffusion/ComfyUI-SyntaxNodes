@@ -93,7 +93,9 @@ CTX_INS = [("clip", "CLIP"), ("vae", "VAE"), ("audio_vae", "VAE"),
            ("context_frames", "IMAGE"), ("context_audio", "AUDIO"),
            ("ref_audio", "AUDIO")]
 CTX_OUTS = [("positive", "CONDITIONING"), ("latent", "LATENT")]
-CTX_W = [PROMPT, 1344, 768, 73, "match", 22]  # prompt,width,height,length,context_size,max_context_frames
+# pass-1 canvas 864x480 (16:9 @ 0.4MP, the proven ladder: 864x480 -> 1280x704 -> 1920x1056).
+# Starting at the model's full 1344x768 canvas and upscaling PAST it produces heavy artifacts.
+CTX_W = [PROMPT, 864, 480, 73, "match", 22]  # prompt,width,height,length,context_size,max_context_frames
 LOCK_INS = [("latent", "LATENT"), ("audio", "AUDIO"), ("audio_vae", "VAE")]
 LOCK_OUTS = [("latent", "LATENT"), ("fitted_audio", "AUDIO")]
 SEED = 3712

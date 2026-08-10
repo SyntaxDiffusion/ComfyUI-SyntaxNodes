@@ -32,7 +32,8 @@ First shot of a sequence: identity ref image(s) + song slice only.
 Next shots: use minimax_multicut_context.json and feed THIS shot's mp4 as
 the previous-shot context."""
 
-CTX_W = [PROMPT, 1344, 768, 73, "match", 22]
+# pass-1 canvas 864x480 (16:9 @ 0.4MP): proven ladder 864x480 -> 1280x704 -> 1920x1056.
+CTX_W = [PROMPT, 864, 480, 73, "match", 22]
 
 
 def context_node(b, x, y, title, deps, with_wh_inputs):
