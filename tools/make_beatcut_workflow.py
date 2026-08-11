@@ -77,6 +77,8 @@ NOTE = """## Beat-Cut Runner — ONE queue does everything
 - Retake shot N: set `redo_shot` to N (turn on `redo_cascade` to also
   regenerate everything after it, since their context changes) and queue.
 - New song/version: change `run_id` so the cache starts fresh.
+- **Testing:** Beat Analyzer ships with `max_duration_s = 30` so runs are cheap.
+  Set it to 0 for the full song (and change `run_id` - shot windows move!).
 
 **Prompt Writer (optional):** the Claude group writes the shot script from your
 concept + the beat analysis, seeing <Picture 1> and following the H3 prompting
@@ -152,7 +154,7 @@ def main():
     # song + beat grid + script
     song = b.add("LoadAudio", (-1080, -600), (320, 100), ["track.mp3"],
                  outs=[("audio", "AUDIO")], title="Load the track")
-    beat = b.add("SyntaxBeatAnalyzer", (-1080, -440), (320, 130), [4, 0.0, 0.0],
+    beat = b.add("SyntaxBeatAnalyzer", (-1080, -440), (320, 150), [4, 0.0, 0.0, 30.0],
                  ins=[("audio", "AUDIO")],
                  outs=[("timeline", "SYNTAX_TIMELINE"), ("report", "STRING")],
                  title="1. Analyse the beat")

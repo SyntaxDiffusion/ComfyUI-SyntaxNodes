@@ -117,6 +117,8 @@ class SyntaxBeatAnalyzer:
                                    "tooltip": "0 = auto-detect"}),
             "start_offset_s": ("FLOAT", {"default": 0.0, "min": 0.0, "max": 600.0, "step": 0.01,
                                          "tooltip": "Ignore beats before this time (intros)"}),
+            "max_duration_s": ("FLOAT", {"default": 0.0, "min": 0.0, "max": 3600.0, "step": 0.5,
+                                         "tooltip": "0 = full track. Set e.g. 30 to cut the beat grid short for cheap test runs - every downstream node follows"}),
         }}
 
     RETURN_TYPES = (TIMELINE_T, "STRING")
@@ -124,16 +126,19 @@ class SyntaxBeatAnalyzer:
     FUNCTION = "analyze"
     CATEGORY = "SyntaxNodes/MiniMaxH3/Timeline"
 
-    def analyze(self, audio, beats_per_bar=4, bpm_hint=0.0, start_offset_s=0.0):
+    def analyze(self, audio, beats_per_bar=4, bpm_hint=0.0, start_offset_s=0.0,
+                max_duration_s=0.0):
         import librosa
         sr = audio["sample_rate"]
         y = _mono(audio["waveform"].detach().cpu().float())
         duration = len(y) / sr
+        if max_duration_s > 0:
+            duration = min(duration, start_offset_s + max_duration_s)
         kwargs = {"sr": sr, "units": "time"}
         if bpm_hint > 0:
             kwargs["start_bpm"] = bpm_hint
         tempo, beats = librosa.beat.beat_track(y=y, **kwargs)
-        beats = [float(b) for b in beats if b >= start_offset_s]
+        beats = [float(b) for b in beats if start_offset_s <= b < duration]
         if len(beats) < 2:
             raise ValueError("beat analysis found fewer than 2 beats — check the audio / offset")
         downbeats = beats[::beats_per_bar]
