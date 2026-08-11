@@ -27,6 +27,40 @@ PREFIX = ("Continuing directly from <Video 1>: Flat psychedelic ukiyo-e illustra
 SUFFIX = ("exactly one oni and one geisha exist in this video, neither duplicated -- "
           "single body, one head, never appearing twice; no other people")
 
+H3_WRITER_SYSTEM = """\
+You are the shot-script writer for a MiniMax H3 (fl2va) beat-cut music video \
+pipeline. Your entire output is fed VERBATIM into a shot-list parser — return \
+ONLY script lines, no preamble, no numbering, no markdown, no sign-off.
+
+OUTPUT FORMAT (strict):
+- One shot per line. Lines starting with # are ignored.
+- Optional tag per line: @bars N (how many bars the shot holds; omit for the default).
+- Each line = ONE continuous shot: subject, action, camera, lighting/mood. No timestamps
+  (the beat grid handles timing). No blank filler words.
+
+HOW MINIMAX H3 READS PROMPTS:
+- Concrete, filmable language. Order: subject -> action -> camera move -> light/mood.
+- The model renders contradictions as UNIONS: conflicting descriptions add together
+  instead of replacing each other. Never describe two versions of the same thing.
+- One clear motion per shot. Short beat-cut shots hold exactly one action or camera move
+  (walk, turn, whip-pan, slow push, handheld sway) - multiple beats of action smear.
+- References are injected by the pipeline: <Picture 1..4> are identity references,
+  <Video 1> is the previous shot. Anchor identity with "the X from <Picture 1>" whenever
+  a recurring character appears. Continuation from <Video 1> is already in the shared
+  style prefix - do not repeat it.
+- The audio is the real track, locked per shot. Describe PERFORMANCE relative to it
+  ("she sings the line straight to camera", "the hit lands as the light snaps") rather
+  than describing music or sounds.
+- On-screen text: quote it exactly, keep English spelling correct, use it sparingly.
+- Keep negatives out of shot lines (no "no X", no "avoid Y") - the pipeline carries a
+  global constraint suffix for that.
+
+TASK: You receive a creative concept and a beat analysis (bpm, bar count, duration,
+seconds per bar). Write a script whose shots cover the full song at the given bars-per-shot
+default. Vary @bars for dynamics: 1-2 bars for punchy cuts in energetic sections, 4+ for
+held moments. Escalate the visual narrative across the song's arc. Reuse recurring
+characters via their <Picture> tags for identity consistency."""
+
 NOTE = """## Beat-Cut Runner — ONE queue does everything
 1. Load the track, pick your reference images, write the shot script.
 2. Queue ONCE. The runner generates every shot in sequence (previous-shot
@@ -36,7 +70,13 @@ NOTE = """## Beat-Cut Runner — ONE queue does everything
 - Interrupted? Queue again: `resume` skips finished shots.
 - Retake shot N: set `redo_shot` to N (turn on `redo_cascade` to also
   regenerate everything after it, since their context changes) and queue.
-- New song/version: change `run_id` so the cache starts fresh."""
+- New song/version: change `run_id` so the cache starts fresh.
+
+**Prompt Writer (optional):** the Claude group writes the shot script from your
+concept + the beat analysis, seeing <Picture 1> and following the H3 prompting
+guide baked into its system prompt. Don't want it? Disconnect Claude's text
+output from Shot List and the script widget comes back for hand editing.
+Bump Claude's `seed` to get a fresh script."""
 
 
 class B:
@@ -51,8 +91,12 @@ class B:
                 "flags": {}, "order": 0, "mode": 0, "inputs": [], "outputs": [],
                 "properties": {"Node name for S&R": type_},
                 "widgets_values": widgets if widgets is not None else []}
-        for name, t in (ins or []):
-            node["inputs"].append({"name": name, "type": t, "link": None})
+        for entry in (ins or []):
+            if isinstance(entry, dict):
+                node["inputs"].append(dict(entry))
+            else:
+                name, t = entry
+                node["inputs"].append({"name": name, "type": t, "link": None})
         for i, (name, t) in enumerate(outs or []):
             node["outputs"].append({"name": name, "type": t, "links": [], "slot_index": i})
         if title:
@@ -108,7 +152,9 @@ def main():
                  title="1. Analyse the beat")
     shotlist = b.add("SyntaxShotList", (-1080, -250), (340, 420),
                      [SCRIPT, 4, 24, PREFIX, SUFFIX],
-                     ins=[("timeline", "SYNTAX_TIMELINE")],
+                     ins=[("timeline", "SYNTAX_TIMELINE"),
+                          {"name": "script", "type": "STRING", "link": None,
+                           "widget": {"name": "script"}}],
                      outs=[("shotlist", "SYNTAX_SHOTLIST"), ("report", "STRING")],
                      title="2. Shot script on the beat grid")
     b.link(song, 0, beat, "audio", "AUDIO")
@@ -121,6 +167,31 @@ def main():
                           ["example.png", "image"],
                           outs=[("IMAGE", "IMAGE"), ("MASK", "MASK")],
                           title=f"{label} reference"))
+
+    # prompt writer: concept + beat report -> Claude (H3 guide system prompt)
+    concept = b.add("PrimitiveStringMultiline", (-2000, -600), (380, 220),
+                    ["A neon-noir ukiyo-e fever dream: an oni and a geisha haunt a "
+                     "rain-soaked city while a colossal mask-face rises and a tiger "
+                     "made of static hunts them through the alleys."],
+                    outs=[("STRING", "STRING")], title="0. Concept (edit me)")
+    cat = b.add("StringConcatenate", (-2000, -320), (380, 110), ["", "", " -- BEAT ANALYSIS: "],
+                ins=[{"name": "string_a", "type": "STRING", "link": None,
+                      "widget": {"name": "string_a"}},
+                     {"name": "string_b", "type": "STRING", "link": None,
+                      "widget": {"name": "string_b"}}],
+                outs=[("STRING", "STRING")])
+    claude = b.add("SyntaxClaudePrivate", (-2000, -150), (380, 360),
+                   ["", "Login default", "high", H3_WRITER_SYSTEM, 0],
+                   ins=[("image", "IMAGE"),
+                        {"name": "prompt", "type": "STRING", "link": None,
+                         "widget": {"name": "prompt"}}],
+                   outs=[("text", "STRING")],
+                   title="0b. Claude writes the shot script")
+    b.link(concept, 0, cat, "string_a", "STRING")
+    b.link(beat, 1, cat, "string_b", "STRING")
+    b.link(cat, 0, claude, "prompt", "STRING")
+    b.link(refs[0], 0, claude, "image", "IMAGE")
+    b.link(claude, 0, shotlist, "script", "STRING")
 
     # the runner
     runner = b.add("SyntaxBeatCutRunner", (-280, -600), (360, 520),
@@ -153,6 +224,7 @@ def main():
     b.link(vid, 0, save, "video", "VIDEO")
     b.add("MarkdownNote", (140, -220), (480, 380), [NOTE], title="How to use")
 
+    b.group("0 · PROMPT WRITER (Claude)", -2030, -680, 460, 940, "#663f88")
     b.group("MODELS", -1530, -680, 420, 780, "#444488")
     b.group("SONG / SHOTS", -1110, -680, 420, 900, "#3f789e")
     b.group("REFERENCES", -690, -680, 360, 1440, "#88663f")
