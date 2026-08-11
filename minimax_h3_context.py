@@ -38,6 +38,8 @@ class SyntaxMiniMaxH3ContextToVideo:
                 "last_frame": ("IMAGE",),
                 "ref_image_1": ("IMAGE", {"tooltip": "Identity reference (<Picture i>), like core ref2va — use for seed shots with no previous video"}),
                 "ref_image_2": ("IMAGE", {"tooltip": "Second identity reference (<Picture i>)"}),
+                "ref_image_3": ("IMAGE",),
+                "ref_image_4": ("IMAGE",),
                 "context_frames": ("IMAGE", {"tooltip": "Previous shot (whole clip is fine); the tail is kept, trimmed to the 17k+5 grid (22 frames pass untouched)"}),
                 "context_audio": ("AUDIO", {"tooltip": "Soundtrack aligned with context_frames"}),
                 "ref_audio": ("AUDIO",),
@@ -57,6 +59,7 @@ class SyntaxMiniMaxH3ContextToVideo:
 
     def build(self, clip, vae, audio_vae, prompt, width, height, length,
               first_frame=None, last_frame=None, ref_image_1=None, ref_image_2=None,
+              ref_image_3=None, ref_image_4=None,
               context_frames=None, context_audio=None, ref_audio=None,
               context_size="match", max_context_frames=22):
         # Lazy: inside ComfyUI these are already loaded; importing at module
@@ -64,6 +67,13 @@ class SyntaxMiniMaxH3ContextToVideo:
         import comfy_extras.nodes_minimax_h3 as h3
         import node_helpers
 
+        # A context batch under 5 frames can't sit on the 17k+5 grid; treat it
+        # as "no previous shot" (SyntaxLoadPrevShot emits a tiny placeholder at
+        # index 0 so one workflow can serve every shot in a chain).
+        if context_frames is not None and context_frames.shape[0] < 5:
+            print("[SyntaxMiniMaxH3ContextToVideo] context has <5 frames — ignoring "
+                  "(no previous shot)")
+            context_frames, context_audio = None, None
         if context_audio is not None and context_frames is None:
             raise ValueError("context_audio requires context_frames (it is the previous shot's soundtrack)")
 
@@ -84,7 +94,7 @@ class SyntaxMiniMaxH3ContextToVideo:
         ref_items, ref_blocks = [], []
 
         # identity reference images: mirrors core ref2va (nodes_minimax_h3.py:218-232)
-        for img in (ref_image_1, ref_image_2):
+        for img in (ref_image_1, ref_image_2, ref_image_3, ref_image_4):
             if img is None:
                 continue
             ih, iw = img.shape[1], img.shape[2]

@@ -85,8 +85,12 @@ class SyntaxMiniMaxH3MotionContext:
         video, audio_lat = _unbind_av(context_latent, "MotionContext")
         k_lat = video_latent_t(ctx_px)
         if video.shape[2] < k_lat:
-            raise ValueError(f"context_latent has {video.shape[2]} latent frames; "
-                             f"context_length {ctx_px} needs {k_lat}")
+            # placeholder latent from SyntaxLoadPrevShot at shot 0 (or a clip
+            # too short to chain from): pass conditioning through untouched so
+            # one workflow serves every shot in the chain
+            print(f"[SyntaxMiniMaxH3MotionContext] context has {video.shape[2]} latent "
+                  f"frames (< {k_lat}) — no previous shot, passing through")
+            return (conditioning, 0)
         if (video.shape[2] - k_lat) % 5 != 0:
             raise ValueError("context_latent length is not on the 17k+5 grid; "
                              "tail slice would misalign with the frame pattern")
