@@ -195,7 +195,7 @@ def main():
 
     # the runner
     runner = b.add("SyntaxBeatCutRunner", (-280, -600), (360, 520),
-                   [3712, 25, 1.0, "res_multistep", "simple", 864, 480, "22",
+                   [3712, "fixed", 25, 1.0, "res_multistep", "simple", 864, 480, "22",
                     1.0, "mv_run", True, -1, False],
                    ins=[("model", "MODEL"), ("clip", "CLIP"), ("vae", "VAE"),
                         ("audio_vae", "VAE"), ("shotlist", "SYNTAX_SHOTLIST"),
