@@ -10,6 +10,40 @@ FPS = 24
 AUDIO_LATENT_FPS = 40
 DEFAULT_AUDIO_SR = 32000
 
+# Mirrors comfy/ldm/minimax/model.py:29-30 — the temporal coordinate system.
+# One video latent frame covers FRAME_PER_TOKEN[k % 5] pixel frames; each pixel
+# frame is FRAME_RESCALE time units, so 24 fps * 5/3 = 40 units/s == the audio
+# latent rate (one unit per 40 Hz audio frame). Video and audio share one clock.
+FRAME_PER_TOKEN = (1, 4, 4, 4, 4)
+FRAME_RESCALE = 5.0 / 3.0
+
+
+def align_frame_count(n):
+    """Snap a frame count up to the H3 17k+5 grid (mirrors nodes_minimax_h3.py:33)."""
+    while n % 17 != 5:
+        n += 1
+    return n
+
+
+def video_latent_t(frame_count):
+    """Pixel frames -> video latent frames (mirrors nodes_minimax_h3.py:39)."""
+    return 2 if frame_count <= 5 else ((frame_count - 5) // 17) * 5 + 2
+
+
+def pixel_tail_offsets(k_lat):
+    """Pixel-frame offset of each latent frame in a grid-aligned tail slice.
+
+    A tail of k_lat latent frames from a 17k+5-grid clip always starts on a
+    FRAME_PER_TOKEN pattern boundary (clip latent length is 5m+2 and valid
+    context latent lengths are 5j+2, so the slice start 5(m-j) is 0 mod 5).
+    Returns the exclusive cumsum of spans, e.g. k_lat=7 -> [0,1,5,9,13,17,18].
+    """
+    offsets, acc = [], 0
+    for j in range(k_lat):
+        offsets.append(acc)
+        acc += FRAME_PER_TOKEN[j % 5]
+    return offsets
+
 
 def fit_waveform(waveform, current_sr, target_sr, target_samples, fit="trim_pad"):
     """[B, C, L] -> [B, C, target_samples] at target_sr (trim / zero-pad the tail)."""
