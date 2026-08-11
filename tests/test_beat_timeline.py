@@ -8,7 +8,7 @@ _PACK = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, _PACK)
 sys.path.insert(0, r"G:\comfyui build\ComfyUI")
 
-from minimax_h3_beat_timeline import parse_script, build_shots
+from minimax_h3_beat_timeline import parse_script, parse_script_full, build_shots
 
 
 def test_parse_script():
@@ -59,8 +59,25 @@ def test_build_shots_grid_end():
     assert shots[1]["end"] == 4.5  # extended past the last downbeat to track end
 
 
+def test_parse_directives():
+    script = """
+@style: Continuing directly from <Video 1>: hand-inked watercolor, muted teal palette
+@constraints: exactly one dancer, no other people, no on-screen text
+# a comment
+she spins under the streetlight @bars 2
+"""
+    shots, style, constraints = parse_script_full(script)
+    assert style == "Continuing directly from <Video 1>: hand-inked watercolor, muted teal palette"
+    assert constraints == "exactly one dancer, no other people, no on-screen text"
+    assert len(shots) == 1 and shots[0]["bars"] == 2
+    # no directives -> None, widgets stay in charge
+    _, style, constraints = parse_script_full("just a shot line")
+    assert style is None and constraints is None
+
+
 if __name__ == "__main__":
     test_parse_script()
+    test_parse_directives()
     test_build_shots()
     test_build_shots_grid_end()
     print("test_beat_timeline: ALL PASS")

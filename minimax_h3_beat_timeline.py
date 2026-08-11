@@ -44,12 +44,25 @@ def _mono(waveform):
     return waveform[0].mean(dim=0).numpy() if waveform.ndim == 3 else waveform.mean(dim=0).numpy()
 
 
-def parse_script(script):
-    """-> [{prompt, bars(None|int), refs(str)}]; '#' lines are comments."""
-    shots = []
+def parse_script_full(script):
+    """-> (shots, style, constraints).
+
+    '#' lines are comments. Directive lines `@style: ...` / `@constraints: ...`
+    let a prompt-writer (e.g. the Claude node) carry the shared style prefix
+    and global constraints inside the same script, overriding the ShotList
+    widgets. Everything else: one shot per line with optional @bars/@refs.
+    """
+    shots, style, constraints = [], None, None
     for line in (script or "").splitlines():
         line = line.strip()
         if not line or line.startswith("#"):
+            continue
+        low = line.lower()
+        if low.startswith("@style:"):
+            style = line[len("@style:"):].strip()
+            continue
+        if low.startswith("@constraints:"):
+            constraints = line[len("@constraints:"):].strip()
             continue
         bars = None
         m = re.search(r"@bars\s+(\d+)", line)
@@ -64,7 +77,12 @@ def parse_script(script):
         prompt = " ".join(line.split())
         if prompt:
             shots.append({"prompt": prompt, "bars": bars, "refs": refs})
-    return shots
+    return shots, style, constraints
+
+
+def parse_script(script):
+    """-> [{prompt, bars(None|int), refs(str)}] (directives ignored)."""
+    return parse_script_full(script)[0]
 
 
 def build_shots(downbeats, duration, prompts, bars_per_shot, fps, style_prefix="", style_suffix=""):
@@ -147,9 +165,13 @@ class SyntaxShotList:
     CATEGORY = "SyntaxNodes/MiniMaxH3/Timeline"
 
     def build(self, timeline, script, bars_per_shot=2, fps=24, style_prefix="", style_suffix=""):
-        prompts = parse_script(script)
+        prompts, style, constraints = parse_script_full(script)
         if not prompts:
             raise ValueError("shot script has no prompts (every line empty or commented)")
+        if style is not None:       # @style: in the script wins over the widget
+            style_prefix = style
+        if constraints is not None:  # @constraints: likewise
+            style_suffix = constraints
         shots = build_shots(timeline["downbeats"], timeline["duration"], prompts,
                             bars_per_shot, fps, style_prefix, style_suffix)
         covered = shots[-1]["end"] if shots else 0.0

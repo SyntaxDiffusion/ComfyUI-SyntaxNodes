@@ -13,19 +13,16 @@ import os
 DST = r"G:\comfyui build\ComfyUI\user\default\workflows\Syntax_H3_BeatCut.json"
 
 SCRIPT = """\
-# One shot per line. @bars N overrides the shot length.
-# Shot 0 has no previous clip: the <Video 1> mention is ignored gracefully there.
-the oni turns toward camera as neon rain sheets down @bars 2
-the geisha walks the alley, television static crawling the walls
-the colossal mask-face rises over the skyline
-the tiger breaks through the static, full sprint @bars 2
+# Fallback script — normally Claude overwrites this via its wired output.
+# Format: optional '@style:' and '@constraints:' lines, then one shot per line.
+# @bars N overrides a shot's length.
+@style: Continuing directly from <Video 1>: describe your shared visual style here.
+@constraints: describe global rules here (character counts, no text, etc.)
+the subject from <Picture 1> turns toward camera @bars 2
 """
 
-PREFIX = ("Continuing directly from <Video 1>: Flat psychedelic ukiyo-e illustration, "
-          "saturated inks, hard black outlines, neon rain and crackling television "
-          "static woven through the world.")
-SUFFIX = ("exactly one oni and one geisha exist in this video, neither duplicated -- "
-          "single body, one head, never appearing twice; no other people")
+PREFIX = ""   # supplied per-run by the script's @style: line
+SUFFIX = ""   # supplied per-run by the script's @constraints: line
 
 H3_WRITER_SYSTEM = """\
 You are the shot-script writer for a MiniMax H3 (fl2va) beat-cut music video \
@@ -33,7 +30,16 @@ pipeline. Your entire output is fed VERBATIM into a shot-list parser — return 
 ONLY script lines, no preamble, no numbering, no markdown, no sign-off.
 
 OUTPUT FORMAT (strict):
-- One shot per line. Lines starting with # are ignored.
+- FIRST LINE: `@style: Continuing directly from <Video 1>: <the shared visual style>`.
+  Derive the style from the ATTACHED IMAGE, which tiles the reference images in
+  reading order (<Picture 1> top-left, <Picture 2> top-right, <Picture 3> bottom-left,
+  <Picture 4> bottom-right; ignore black or placeholder tiles). Name the actual
+  medium, palette, linework and lighting you see - do not invent a different style.
+- SECOND LINE: `@constraints: <global rules>` - character-count rules fitted to the
+  refs you actually see (e.g. "exactly one X, never duplicated"), plus standard
+  hygiene (no other people unless asked, no on-screen text unless asked, correct
+  English if text appears).
+- Then one shot per line. Lines starting with # are ignored.
 - Optional tag per line: @bars N (how many bars the shot holds; omit for the default).
 - Each line = ONE continuous shot: subject, action, camera, lighting/mood. No timestamps
   (the beat grid handles timing). No blank filler words.
@@ -170,9 +176,10 @@ def main():
 
     # prompt writer: concept + beat report -> Claude (H3 guide system prompt)
     concept = b.add("PrimitiveStringMultiline", (-2000, -600), (380, 220),
-                    ["A neon-noir ukiyo-e fever dream: an oni and a geisha haunt a "
-                     "rain-soaked city while a colossal mask-face rises and a tiger "
-                     "made of static hunts them through the alleys."],
+                    ["Describe your music video concept here: who the characters are "
+                     "(they are the reference images), where it happens, and the arc "
+                     "across the song. Claude derives the visual style from the "
+                     "reference images themselves."],
                     outs=[("STRING", "STRING")], title="0. Concept (edit me)")
     cat = b.add("StringConcatenate", (-2000, -320), (380, 110), ["", "", " -- BEAT ANALYSIS: "],
                 ins=[{"name": "string_a", "type": "STRING", "link": None,
@@ -187,10 +194,25 @@ def main():
                          "widget": {"name": "prompt"}}],
                    outs=[("text", "STRING")],
                    title="0b. Claude writes the shot script")
+    # tile all four refs into one image so Claude sees every reference
+    ib1 = b.add("ImageBatch", (-2000, 260), (200, 60), [],
+                ins=[("image1", "IMAGE"), ("image2", "IMAGE")], outs=[("IMAGE", "IMAGE")])
+    ib2 = b.add("ImageBatch", (-2000, 360), (200, 60), [],
+                ins=[("image1", "IMAGE"), ("image2", "IMAGE")], outs=[("IMAGE", "IMAGE")])
+    ib3 = b.add("ImageBatch", (-2000, 460), (200, 60), [],
+                ins=[("image1", "IMAGE"), ("image2", "IMAGE")], outs=[("IMAGE", "IMAGE")],
+                title="refs tiled for Claude")
+    b.link(refs[0], 0, ib1, "image1", "IMAGE")
+    b.link(refs[1], 0, ib1, "image2", "IMAGE")
+    b.link(refs[2], 0, ib2, "image1", "IMAGE")
+    b.link(refs[3], 0, ib2, "image2", "IMAGE")
+    b.link(ib1, 0, ib3, "image1", "IMAGE")
+    b.link(ib2, 0, ib3, "image2", "IMAGE")
+
     b.link(concept, 0, cat, "string_a", "STRING")
     b.link(beat, 1, cat, "string_b", "STRING")
     b.link(cat, 0, claude, "prompt", "STRING")
-    b.link(refs[0], 0, claude, "image", "IMAGE")
+    b.link(ib3, 0, claude, "image", "IMAGE")
     b.link(claude, 0, shotlist, "script", "STRING")
 
     # the runner
