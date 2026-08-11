@@ -1,20 +1,20 @@
-"""Refactor the MJM multi-cut workflow onto Syntax nodes.
+"""Build the Syntax beat-cut multi-shot workflow.
 
-Reads C:\\Users\\chris\\Downloads\\MJM_H3_Multi-cut.json (someone else's node
-pack) and rewrites every MJM* node to its Syntax equivalent, preserving the
-original layout, notes and groups. Adds what MJM doesn't have:
+Transforms a reference multi-cut layout (SRC, third-party) into a pure
+SyntaxNodes workflow, preserving positions, notes and groups. On top of the
+beat-grid shot pipeline it wires the two Syntax exclusives:
   - SyntaxMiniMaxH3AudioLock: the shot's audio slice frozen into the latent
     (video generates in sync INSIDE the shot, not just cut on beats)
   - SyntaxMiniMaxH3MotionContext: previous shot's tail latent pinned at this
     shot's head (real motion continuation on top of the <Video 1> refs)
 
-Run: & "G:\comfyui build\venv\Scripts\python.exe" tools\make_mjm_syntax_workflow.py
+Run: & "G:\comfyui build\venv\Scripts\python.exe" tools\make_beatcut_workflow.py
 """
 import json
 import os
 
 SRC = r"C:\Users\chris\Downloads\MJM_H3_Multi-cut.json"
-DST = r"G:\comfyui build\ComfyUI\user\default\workflows\MJM_H3_Multi-cut_SYNTAX.json"
+DST = r"G:\comfyui build\ComfyUI\user\default\workflows\Syntax_H3_BeatCut.json"
 
 SCRIPT_TEMPLATE = """\
 # One shot per line. @bars N overrides the shot length, @refs 1,2 is carried through.

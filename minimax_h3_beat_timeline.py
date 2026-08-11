@@ -4,8 +4,8 @@ The audio-sync layer: shots are cut on the song's beat grid, each shot
 generates from its own audio slice (wire it into SyntaxMiniMaxH3AudioLock so
 the video is in sync INSIDE the shot, not just at the cuts), shots are cached
 per run, and the assembler trims every clip to its exact beat window and
-muxes the original track. Modeled on the MJM multi-cut pattern, built to
-compose with the Syntax context/motion/audio-lock nodes.
+muxes the original track. Composes with the Syntax context/motion/audio-lock
+nodes.
 
 Pipeline:
   LoadAudio -> BeatAnalyzer -> ShotList(script) -> GetShot(index)
