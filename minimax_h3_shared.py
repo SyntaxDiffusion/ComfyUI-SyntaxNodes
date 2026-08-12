@@ -82,6 +82,20 @@ def front_trim_to_grid(n_frames, max_frames=None):
     return n if n >= 5 else 0
 
 
+def parse_positions(s, frame_count):
+    """'44, 87, end' -> [44, 87, frame_count-1]; validates range."""
+    out = []
+    for tok in (s or "").split(","):
+        tok = tok.strip().lower()
+        if not tok:
+            continue
+        p = frame_count - 1 if tok == "end" else int(tok)
+        if not 0 <= p < frame_count:
+            raise ValueError(f"inject position {p} outside 0..{frame_count - 1}")
+        out.append(p)
+    return out
+
+
 def build_carrier_blocks(keyframes, latent_h, latent_w):
     """Ref blocks of an unknown kind. PackedLayout's refs loop skips kinds it
     doesn't recognize (comfy/ldm/minimax/model.py:336-377), but

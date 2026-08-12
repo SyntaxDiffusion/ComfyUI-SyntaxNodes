@@ -1,23 +1,39 @@
-"""Combined fl2va + ref2va conditioning for MiniMax H3.
+"""The MiniMax H3 conditioning seam (SyntaxNodes).
 
-Gives the multi-cut system shot-to-shot memory: first/last-frame keyframe
-anchors PLUS previous-shot context frames (last 22 by default — 22 % 17 == 5,
-so they pass the H3 ref-video grid untrimmed) and optional audio references,
-in one conditioning. Core cannot combine minimax_keyframes with minimax_refs
-(model_base.py:2098 overwrites cond_video_latents); carrier ref blocks
-restore the keyframe latents in consumption order. With no context/ref
-inputs this degrades to core fl2va exactly.
+One node where every kind of reference flows into a shot's conditioning,
+all optional, all hot-swappable per run:
 
-Prompting: reference the context as <Video 1>, its soundtrack / standalone
-audio as <Audio j>, keyframes appear as <Picture i> — same contract as core
-MiniMaxH3ReferenceToVideo.
+- ``ref_images``   IMAGE batch — EACH frame becomes its own <Picture i>
+                   identity reference. Pile in any number, change every run.
+- ``context_frames`` IMAGE — previous shot's tail as a <Video 1> reference
+                   (Qwen sees it; the DiT gets its latent rows).
+- ``context_latent`` LATENT — previous shot's sampled AV latent: its tail is
+                   MOTION-PINNED at this shot's head timeline (interior
+                   keyframe pins via the runtime layout patch). Emits
+                   ``trim_frames`` so downstream can drop the overlap.
+- ``inject_frames`` + ``inject_at`` — storyboard injection: each frame is
+                   pinned INSIDE the timeline at the given pixel-frame index
+                   ("this exact image happens at frame 44").
+- ``first_frame`` / ``last_frame`` — classic fl2va anchors.
+- ``ref_audio`` / ``context_audio`` — audio reference blocks.
+
+Core cannot combine keyframes with refs (model_base.py:2098 overwrites
+cond_video_latents); carrier ref blocks restore them in consumption order.
+With only anchors wired this degrades to core fl2va exactly.
+
+Prompting contract: <Picture i> in ref_images batch order (after any
+first/last anchors), <Video 1> for context, <Audio j> for audio refs.
 """
 import math
 
 try:
-    from .minimax_h3_shared import FPS, front_trim_to_grid, build_carrier_blocks
+    from .minimax_h3_shared import (FPS, front_trim_to_grid, build_carrier_blocks,
+                                    parse_positions, pixel_tail_offsets, video_latent_t)
+    from .minimax_h3_motion_patch import MC_KEY, ensure_patched
 except ImportError:  # direct import in unit tests
-    from minimax_h3_shared import FPS, front_trim_to_grid, build_carrier_blocks
+    from minimax_h3_shared import (FPS, front_trim_to_grid, build_carrier_blocks,
+                                   parse_positions, pixel_tail_offsets, video_latent_t)
+    from minimax_h3_motion_patch import MC_KEY, ensure_patched
 
 
 class SyntaxMiniMaxH3ContextToVideo:
@@ -29,86 +45,137 @@ class SyntaxMiniMaxH3ContextToVideo:
                 "vae": ("VAE",),
                 "audio_vae": ("VAE",),
                 "prompt": ("STRING", {"multiline": True, "dynamicPrompts": True}),
-                "width": ("INT", {"default": 1344, "min": 32, "max": 8192, "step": 32}),
-                "height": ("INT", {"default": 768, "min": 32, "max": 8192, "step": 32}),
-                "length": ("INT", {"default": 124, "min": 5, "max": 3600, "step": 17}),
+                "width": ("INT", {"default": 864, "min": 32, "max": 8192, "step": 32}),
+                "height": ("INT", {"default": 480, "min": 32, "max": 8192, "step": 32}),
+                "length": ("INT", {"default": 73, "min": 5, "max": 3600, "step": 17}),
             },
             "optional": {
                 "first_frame": ("IMAGE",),
                 "last_frame": ("IMAGE",),
-                "ref_image_1": ("IMAGE", {"tooltip": "Identity reference (<Picture i>), like core ref2va — use for seed shots with no previous video"}),
-                "ref_image_2": ("IMAGE", {"tooltip": "Second identity reference (<Picture i>)"}),
-                "ref_image_3": ("IMAGE",),
-                "ref_image_4": ("IMAGE",),
-                "context_frames": ("IMAGE", {"tooltip": "Previous shot (whole clip is fine); the tail is kept, trimmed to the 17k+5 grid (22 frames pass untouched)"}),
+                "ref_images": ("IMAGE", {"tooltip": "Batch: EACH frame becomes its own <Picture i> identity reference — any count, swap per run"}),
+                "context_frames": ("IMAGE", {"tooltip": "Previous shot (whole clip is fine); the tail becomes <Video 1> (trimmed to the 17k+5 grid)"}),
                 "context_audio": ("AUDIO", {"tooltip": "Soundtrack aligned with context_frames"}),
+                "context_latent": ("LATENT", {"tooltip": "Previous shot's sampled AV latent: tail motion-pinned at this shot's head; check trim_frames output"}),
+                "inject_frames": ("IMAGE", {"tooltip": "Storyboard frames pinned inside the timeline at inject_at positions"}),
+                "inject_at": ("STRING", {"default": "", "tooltip": "Comma list of pixel-frame indices for inject_frames, e.g. '44, 87, end'"}),
                 "ref_audio": ("AUDIO",),
                 "context_size": (["match", "max"], {"default": "match",
-                    "tooltip": "'match' downscales context toward the generation's pixel area (cheaper); 'max' keeps the 768-short-edge ref canvas"}),
+                    "tooltip": "'match' scales refs toward the generation's pixel area (cheaper); 'max' keeps identity fidelity"}),
                 "max_context_frames": ("INT", {"default": 22, "min": 5, "max": 362, "step": 17,
-                    "tooltip": "How many trailing frames of context_frames to use (snapped down to the 17k+5 grid)"}),
+                    "tooltip": "Trailing frames of context used (snapped down to the 17k+5 grid)"}),
             },
         }
 
-    RETURN_TYPES = ("CONDITIONING", "LATENT")
-    RETURN_NAMES = ("positive", "latent")
+    RETURN_TYPES = ("CONDITIONING", "LATENT", "INT")
+    RETURN_NAMES = ("positive", "latent", "trim_frames")
     FUNCTION = "build"
     CATEGORY = "SyntaxNodes/MiniMaxH3"
-    DESCRIPTION = ("fl2va keyframe anchors + previous-shot context refs in one conditioning. "
-                   "Reference the context as <Video 1> (and audio as <Audio 1>) in the prompt.")
+    DESCRIPTION = ("The conditioning seam: identity refs (batch), previous-shot context "
+                   "(frames and/or motion-pinned latent), storyboard frame injection, "
+                   "anchors and audio refs — one node, everything optional.")
 
     def build(self, clip, vae, audio_vae, prompt, width, height, length,
-              first_frame=None, last_frame=None, ref_image_1=None, ref_image_2=None,
-              ref_image_3=None, ref_image_4=None,
-              context_frames=None, context_audio=None, ref_audio=None,
+              first_frame=None, last_frame=None, ref_images=None,
+              context_frames=None, context_audio=None, context_latent=None,
+              inject_frames=None, inject_at="", ref_audio=None,
               context_size="match", max_context_frames=22):
         # Lazy: inside ComfyUI these are already loaded; importing at module
         # top would boot the whole app during unit test collection.
         import comfy_extras.nodes_minimax_h3 as h3
         import node_helpers
 
-        # A context batch under 5 frames can't sit on the 17k+5 grid; treat it
-        # as "no previous shot" (SyntaxLoadPrevShot emits a tiny placeholder at
-        # index 0 so one workflow can serve every shot in a chain).
+        # a context batch under 5 frames can't sit on the 17k+5 grid: treat as
+        # "no previous shot" (placeholder from a chain's shot 0)
         if context_frames is not None and context_frames.shape[0] < 5:
-            print("[SyntaxMiniMaxH3ContextToVideo] context has <5 frames — ignoring "
-                  "(no previous shot)")
+            print("[SyntaxMiniMaxH3ContextToVideo] context_frames has <5 frames — ignoring")
             context_frames, context_audio = None, None
         if context_audio is not None and context_frames is None:
-            raise ValueError("context_audio requires context_frames (it is the previous shot's soundtrack)")
+            raise ValueError("context_audio requires context_frames")
 
         latent, frame_count = h3._empty_av_latent(width, height, length)
         encode_ref_audio = h3.MiniMaxH3ReferenceToVideo._encode_ref_audio
 
-        # keyframes: mirrors core fl2va exactly (nodes_minimax_h3.py:128-146)
+        # --- anchors: mirrors core fl2va exactly (nodes_minimax_h3.py:128-146)
         keyframes, kf_images = [], []
         if first_frame is not None:
             img = h3._resize(first_frame[:1], width, height, "disabled")
             kf_images.append(img)
-            keyframes.append({"resolved_frame_index": 0, "image": img})
+            keyframes.append({"resolved_frame_index": 0,
+                              "latent": vae.encode(img), "image": img})
         if last_frame is not None:
             img = h3._resize(last_frame[:1], width, height, "center")
             kf_images.append(img)
-            keyframes.append({"resolved_frame_index": frame_count - 1, "image": img})
+            keyframes.append({"resolved_frame_index": frame_count - 1,
+                              "latent": vae.encode(img), "image": img})
+
+        # --- storyboard injection: interior pins via the layout patch
+        if inject_frames is not None and inject_frames.shape[0] > 0:
+            positions = parse_positions(inject_at, frame_count)
+            if len(positions) != inject_frames.shape[0]:
+                raise ValueError(f"inject_at has {len(positions)} positions for "
+                                 f"{inject_frames.shape[0]} inject_frames")
+            ensure_patched()
+            for i, p in enumerate(positions):
+                img = h3._resize(inject_frames[i:i + 1], width, height, "disabled")
+                kf_images.append(img)
+                keyframes.append({"resolved_frame_index": 0, MC_KEY: p,
+                                  "latent": vae.encode(img), "image": img})
+
+        # --- motion pinning from the previous latent
+        trim_frames = 0
+        if context_latent is not None:
+            samples = context_latent["samples"]
+            if not getattr(samples, "is_nested", False):
+                raise ValueError("context_latent must be a MiniMax H3 AV latent")
+            video = samples.unbind()[0]
+            ctx_px = min(max_context_frames, frame_count - 17)  # keep room to generate
+            ctx_px = front_trim_to_grid(ctx_px if ctx_px >= 5 else 0) or 0
+            k_lat = video_latent_t(ctx_px) if ctx_px else 0
+            if ctx_px and video.shape[2] >= k_lat:
+                if (video.shape[2] - k_lat) % 5 != 0:
+                    raise ValueError("context_latent length is off the 17k+5 grid; "
+                                     "tail slice would misalign")
+                ensure_patched()
+                tail = video[:1, :, -k_lat:]
+                head_pins = set()
+                for j, off in enumerate(pixel_tail_offsets(k_lat)):
+                    keyframes.append({"resolved_frame_index": 0, MC_KEY: off,
+                                      "latent": tail[:, :, j:j + 1].clone()})
+                    head_pins.add(off)
+                # anchors/injections colliding with the pinned head lose (the
+                # pins carry real motion); keep everything else
+                kept = []
+                for kf in keyframes:
+                    p = kf.get(MC_KEY, kf["resolved_frame_index"])
+                    if "image" in kf and p in head_pins:
+                        print(f"[SyntaxMiniMaxH3ContextToVideo] frame at {p} superseded "
+                              f"by the motion-pinned head")
+                        continue
+                    kept.append(kf)
+                keyframes = kept
+                trim_frames = ctx_px
+            else:
+                print("[SyntaxMiniMaxH3ContextToVideo] context_latent too short to pin — skipped")
 
         ref_items, ref_blocks = [], []
 
-        # identity reference images: mirrors core ref2va (nodes_minimax_h3.py:218-232)
-        for img in (ref_image_1, ref_image_2, ref_image_3, ref_image_4):
-            if img is None:
-                continue
-            ih, iw = img.shape[1], img.shape[2]
-            if context_size == "match":
-                scale = min(1.0, math.sqrt((width * height) / (iw * ih)))
-            else:
-                scale = min(1.0, h3.REF_IMAGE_SHORT_EDGE / min(iw, ih))
-            tw = max(h3.CANVAS_MULTIPLE, round(iw * scale / h3.CANVAS_MULTIPLE) * h3.CANVAS_MULTIPLE)
-            th = max(h3.CANVAS_MULTIPLE, round(ih * scale / h3.CANVAS_MULTIPLE) * h3.CANVAS_MULTIPLE)
-            resized = h3._resize(img[:1], tw, th, "disabled")
-            ref_items.append({"type": "image", "data": resized})
-            ref_blocks.append({"kind": "image", "latent_h": th // 16, "latent_w": tw // 16,
-                               "latent": vae.encode(resized)})
+        # --- identity references: every frame of the batch is its own <Picture i>
+        if ref_images is not None:
+            for i in range(ref_images.shape[0]):
+                img = ref_images[i:i + 1]
+                ih, iw = img.shape[1], img.shape[2]
+                if context_size == "match":
+                    scale = min(1.0, math.sqrt((width * height) / (iw * ih)))
+                else:
+                    scale = min(1.0, h3.REF_IMAGE_SHORT_EDGE / min(iw, ih))
+                tw = max(h3.CANVAS_MULTIPLE, round(iw * scale / h3.CANVAS_MULTIPLE) * h3.CANVAS_MULTIPLE)
+                th = max(h3.CANVAS_MULTIPLE, round(ih * scale / h3.CANVAS_MULTIPLE) * h3.CANVAS_MULTIPLE)
+                resized = h3._resize(img, tw, th, "disabled")
+                ref_items.append({"type": "image", "data": resized})
+                ref_blocks.append({"kind": "image", "latent_h": th // 16, "latent_w": tw // 16,
+                                   "latent": vae.encode(resized)})
 
+        # --- previous shot as a <Video 1> reference
         if context_frames is not None:
             vh, vw = context_frames.shape[1], context_frames.shape[2]
             cw, ch = h3.adapt_canvas(vw, vh)
@@ -121,23 +188,19 @@ class SyntaxMiniMaxH3ContextToVideo:
                 ch = max(h3.CANVAS_MULTIPLE, round(ch * scale / h3.CANVAS_MULTIPLE) * h3.CANVAS_MULTIPLE)
             keep = front_trim_to_grid(context_frames.shape[0],
                                       max_frames=min(max_context_frames, frame_count))
-            if keep == 0:
-                raise ValueError("MiniMax H3 context needs at least 5 frames (~0.2s at 24 fps)")
-            if keep < context_frames.shape[0]:
-                print(f"[SyntaxMiniMaxH3ContextToVideo] keeping last {keep} of "
-                      f"{context_frames.shape[0]} context frames (17k+5 grid)")
-            frames = h3._resize(context_frames[-keep:], cw, ch, "disabled")
-            z = vae.encode(frames)
-            audio_latent, ref_audio_t = (None, 0)
-            if context_audio is not None:
-                audio_latent, ref_audio_t = encode_ref_audio(audio_vae, context_audio)
-                ref_items.append({"type": "audio"})  # <Audio j> label precedes its <Video k>
-            sample_idx = list(range(0, frames.shape[0], FPS // 2))
-            ref_items.append({"type": "video", "data": frames[sample_idx],
-                              "timestamps": [i / 2.0 for i in range(len(sample_idx))]})
-            ref_blocks.append({"kind": "video_audio" if ref_audio_t else "video",
-                               "latent_t": z.shape[2], "latent_h": ch // 16, "latent_w": cw // 16,
-                               "ref_audio_t": ref_audio_t, "latent": z, "audio_latent": audio_latent})
+            if keep:
+                frames = h3._resize(context_frames[-keep:], cw, ch, "disabled")
+                z = vae.encode(frames)
+                audio_latent, ref_audio_t = (None, 0)
+                if context_audio is not None:
+                    audio_latent, ref_audio_t = encode_ref_audio(audio_vae, context_audio)
+                    ref_items.append({"type": "audio"})
+                sample_idx = list(range(0, frames.shape[0], FPS // 2))
+                ref_items.append({"type": "video", "data": frames[sample_idx],
+                                  "timestamps": [i / 2.0 for i in range(len(sample_idx))]})
+                ref_blocks.append({"kind": "video_audio" if ref_audio_t else "video",
+                                   "latent_t": z.shape[2], "latent_h": ch // 16, "latent_w": cw // 16,
+                                   "ref_audio_t": ref_audio_t, "latent": z, "audio_latent": audio_latent})
 
         if ref_audio is not None:
             audio_latent, ref_audio_t = encode_ref_audio(audio_vae, ref_audio)
@@ -145,20 +208,18 @@ class SyntaxMiniMaxH3ContextToVideo:
             ref_blocks.append({"kind": "audio", "ref_audio_t": ref_audio_t,
                                "audio_latent": audio_latent})
 
-        # No refs -> exact core fl2va tokenization. With refs, keyframes are
-        # presented as <Picture i> ref items - token-identical to the images=
-        # path (comfy/text_encoders/minimax.py:153-179).
+        # --- tokenize: anchors and injected frames present as <Picture i>
+        #     (token-identical to the fl2va images= path, minimax.py:153-179)
+        anchor_imgs = [kf.pop("image") for kf in keyframes if "image" in kf]
         if ref_blocks:
-            items = [{"type": "image", "data": img} for img in kf_images] + ref_items
+            items = [{"type": "image", "data": img} for img in anchor_imgs] + ref_items
             tokens = clip.tokenize(prompt, minimax_ref_items=items)
         else:
-            tokens = clip.tokenize(prompt, images=kf_images)
+            tokens = clip.tokenize(prompt, images=anchor_imgs)
         cond = clip.encode_from_tokens_scheduled(tokens)
 
         values = {}
         if keyframes:
-            for kf in keyframes:
-                kf["latent"] = vae.encode(kf.pop("image"))
             values["minimax_keyframes"] = keyframes
             values["minimax_frame_count"] = frame_count
         if ref_blocks:
@@ -166,4 +227,4 @@ class SyntaxMiniMaxH3ContextToVideo:
             values["minimax_refs"] = carriers + ref_blocks
         if values:
             cond = node_helpers.conditioning_set_values(cond, values)
-        return (cond, latent)
+        return (cond, latent, trim_frames)

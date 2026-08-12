@@ -10,6 +10,7 @@ import torch
 
 from minimax_h3_shared import (
     fit_waveform, fit_audio_latent, front_trim_to_grid, build_carrier_blocks,
+    parse_positions,
 )
 
 
@@ -60,9 +61,21 @@ def test_build_carrier_blocks():
     assert b["ref_audio_t"] == 0
 
 
+def test_parse_positions():
+    assert parse_positions("44, 87, end", 124) == [44, 87, 123]
+    assert parse_positions("", 124) == []
+    assert parse_positions("0", 124) == [0]
+    try:
+        parse_positions("124", 124)
+        raise AssertionError("expected ValueError for out-of-range")
+    except ValueError:
+        pass
+
+
 if __name__ == "__main__":
     test_fit_waveform()
     test_fit_audio_latent()
     test_front_trim_to_grid()
     test_build_carrier_blocks()
+    test_parse_positions()
     print("test_shared: ALL PASS")

@@ -302,6 +302,24 @@ class SyntaxLoadPrevShot:
         return (lat, tail, True, f"loaded shot {index - 1:03d}: {tail.shape[0]}f tail")
 
 
+class SyntaxTailFrames:
+    """Last N frames of a batch (dependency-free GetLastFrameFromBatch)."""
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {
+            "images": ("IMAGE",),
+            "count": ("INT", {"default": 1, "min": 1, "max": 10000}),
+        }}
+
+    RETURN_TYPES = ("IMAGE",)
+    FUNCTION = "tail"
+    CATEGORY = "SyntaxNodes/MiniMaxH3/Timeline"
+
+    def tail(self, images, count=1):
+        return (images[-min(count, images.shape[0]):],)
+
+
 class SyntaxAssembleTimeline:
     @classmethod
     def INPUT_TYPES(cls):
