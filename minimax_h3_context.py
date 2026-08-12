@@ -94,7 +94,13 @@ class SyntaxMiniMaxH3ContextToVideo:
             print("[SyntaxMiniMaxH3ContextToVideo] context_frames has <5 frames — ignoring")
             context_frames, context_audio = None, None
         if context_audio is not None and context_frames is None:
-            raise ValueError("context_audio requires context_frames")
+            # context_audio pairs with context_frames; alone it can still serve
+            # as a standalone <Audio> reference instead of erroring
+            print("[SyntaxMiniMaxH3ContextToVideo] context_audio without context_frames "
+                  "— treating it as a standalone <Audio> reference (ref_audio)")
+            if ref_audio is None:
+                ref_audio = context_audio
+            context_audio = None
 
         latent, frame_count = h3._empty_av_latent(width, height, length)
         encode_ref_audio = h3.MiniMaxH3ReferenceToVideo._encode_ref_audio
