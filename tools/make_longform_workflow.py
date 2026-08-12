@@ -35,9 +35,10 @@ PIPELINE ADDENDUM — Syntax long-form chain (ONE shot per call):
   mid-action from that frame.
 - OPENING SHOT: no previous shot; compose freely from the identity references
   and skip the alignment line.
-- Remaining tiles of the attached image are the identity references
-  (<Picture 1>, <Picture 2>, ...) in reading order (ignore black tiles).
-  Refer to recurring characters by their <Picture i>.
+- Remaining tiles of the attached image are the identity references, and in the
+  conditioning they are <Picture 1>, <Picture 2>, ... in that order (the
+  previous-shot frame, when present, is the LAST <Picture>, after the
+  identities). Refer to recurring characters by their identity <Picture i>.
 - The audio is LOCKED to a real song slice: keep overall_soundscape and
   non_diegetic minimal and music-consistent; describe on-screen PERFORMANCE.
 - Output ONLY the final prompt text. No commentary, no markdown."""
@@ -122,7 +123,8 @@ SEAM_INS = [("clip", "CLIP"), ("vae", "VAE"), ("audio_vae", "VAE"),
             ("context_audio", "AUDIO"), ("context_latent", "LATENT"),
             ("inject_frames", "IMAGE"), ("ref_audio", "AUDIO")]
 SEAM_OUTS = [("positive", "CONDITIONING"), ("latent", "LATENT"), ("trim_frames", "INT")]
-SEAM_W = ["", 864, 480, 73, "", "match", 22]  # prompt,w,h,length,inject_at,context_size,max_ctx
+# prompt,w,h,length,inject_at,context_size,max_ctx,anchor_mode,pin_context
+SEAM_W = ["", 864, 480, 73, "", "match", 22, "before", True]
 
 
 def main():
@@ -153,9 +155,9 @@ def main():
                  title="VAE Loader (AUDIO)")
     ksel = b.add("KSamplerSelect", (-2450, 190), (360, 58), ["euler"],
                  outs=[("SAMPLER", "SAMPLER")])
-    sched = b.add("BasicScheduler", (-2450, 300), (360, 106), ["beta", 4, 1.0],
+    sched = b.add("BasicScheduler", (-2450, 300), (360, 106), ["beta", 8, 1.0],
                   ins=[("model", "MODEL")], outs=[("SIGMAS", "SIGMAS")],
-                  title="4-step turbo schedule")
+                  title="turbo schedule (8 = reliable seams, 4 = fast draft)")
     b.link(unet, 0, lora, "model", "MODEL")
     b.link(lora, 0, prev, "model", "MODEL")
     b.link(prev, 0, sched, "model", "MODEL")
@@ -262,6 +264,19 @@ def main():
         b.link(gs, 5, lock, "audio", "AUDIO")
         b.link(avae, 0, lock, "audio_vae", "VAE")
 
+        if prev_block:
+            # a quarter of the previous shot's semantics bleeds forward; the
+            # dict (refs/keyframes) stays this shot's own (nearer endpoint)
+            lerp = b.add("SyntaxConditioningLerp", (x + 380, -720), (300, 100), [0.8],
+                         ins=[("conditioning_a", "CONDITIONING"),
+                              ("conditioning_b", "CONDITIONING")],
+                         outs=[("CONDITIONING", "CONDITIONING")],
+                         title=f"Shot {k}: blend prev mood (a=prev, b=this)")
+            b.link(prev_block["seam"], 0, lerp, "conditioning_a", "CONDITIONING")
+            b.link(seam, 0, lerp, "conditioning_b", "CONDITIONING")
+            cond_src = lerp
+        else:
+            cond_src = seam
         noise = b.add("RandomNoise", (x + 380, 40), (300, 82), [3210124 + k, "fixed"],
                       outs=[("NOISE", "NOISE")])
         guide = b.add("BasicGuider", (x + 380, 170), (300, 60), [],
@@ -273,7 +288,7 @@ def main():
                   outs=[("output", "LATENT"), ("denoised_output", "LATENT")],
                   title=f"Shot {k}: sample (4 steps)")
         b.link(prev, 0, guide, "model", "MODEL")
-        b.link(seam, 0, guide, "conditioning", "CONDITIONING")
+        b.link(cond_src, 0, guide, "conditioning", "CONDITIONING")
         b.link(noise, 0, p, "noise", "NOISE")
         b.link(guide, 0, p, "guider", "GUIDER")
         b.link(ksel, 0, p, "sampler", "SAMPLER")
@@ -306,7 +321,7 @@ def main():
         b.link(lock, 1, pv, "audio", "AUDIO")
         b.link(pv, 0, sv, "video", "VIDEO")
 
-        return {"gs": gs, "sampler": p, "save": save, "x": x}
+        return {"gs": gs, "sampler": p, "save": save, "seam": seam, "x": x}
 
     s0 = shot_block(-1150, 0, None)
     s1 = shot_block(-30, 1, s0)

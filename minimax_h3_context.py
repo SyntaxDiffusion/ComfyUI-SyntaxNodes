@@ -67,6 +67,10 @@ class SyntaxMiniMaxH3ContextToVideo:
                     "tooltip": "Where the motion-pinned tail sits: 'head' occupies frames 0..N-1 "
                                "(trim them after decode); 'before' pins at negative time ending at -1 "
                                "- no overlap, no trim, every generated frame usable (experimental)"}),
+                "pin_context": ("BOOLEAN", {"default": False,
+                    "tooltip": "Also MOTION-PIN the context_frames themselves (encoded at the target "
+                               "canvas, placed per anchor_mode). Strongest run-to-run continuity: the "
+                               "same visible tail powers both the <Video 1> ref and the timeline pins."}),
             },
         }
 
@@ -82,7 +86,8 @@ class SyntaxMiniMaxH3ContextToVideo:
               first_frame=None, last_frame=None, ref_images=None,
               context_frames=None, context_audio=None, context_latent=None,
               inject_frames=None, inject_at="", ref_audio=None,
-              context_size="match", max_context_frames=22, anchor_mode="head"):
+              context_size="match", max_context_frames=22, anchor_mode="head",
+              pin_context=False):
         # Lazy: inside ComfyUI these are already loaded; importing at module
         # top would boot the whole app during unit test collection.
         import comfy_extras.nodes_minimax_h3 as h3
@@ -201,6 +206,30 @@ class SyntaxMiniMaxH3ContextToVideo:
                 ch = max(h3.CANVAS_MULTIPLE, round(ch * scale / h3.CANVAS_MULTIPLE) * h3.CANVAS_MULTIPLE)
             keep = front_trim_to_grid(context_frames.shape[0],
                                       max_frames=min(max_context_frames, frame_count))
+            if keep and pin_context:
+                # motion-pin the SAME visible tail on the timeline (cut-correct:
+                # these are exactly the frames the viewer just saw)
+                ensure_patched()
+                pin_frames = h3._resize(context_frames[-keep:], width, height, "disabled")
+                zp = vae.encode(pin_frames)
+                k_lat = video_latent_t(keep)
+                shift = -keep if anchor_mode == "before" else 0
+                pin_positions = set()
+                for j, off in enumerate(pixel_tail_offsets(k_lat)):
+                    keyframes.append({"resolved_frame_index": 0, MC_KEY: off + shift,
+                                      "latent": zp[:, :, j:j + 1].clone()})
+                    pin_positions.add(off + shift)
+                kept_kfs = []
+                for kf in keyframes:
+                    p = kf.get(MC_KEY, kf["resolved_frame_index"])
+                    if "image" in kf and p in pin_positions:
+                        print(f"[SyntaxMiniMaxH3ContextToVideo] frame at {p} superseded "
+                              f"by the pinned context tail")
+                        continue
+                    kept_kfs.append(kf)
+                keyframes = kept_kfs
+                if anchor_mode != "before":
+                    trim_frames = keep
             if keep:
                 frames = h3._resize(context_frames[-keep:], cw, ch, "disabled")
                 z = vae.encode(frames)
@@ -221,11 +250,15 @@ class SyntaxMiniMaxH3ContextToVideo:
             ref_blocks.append({"kind": "audio", "ref_audio_t": ref_audio_t,
                                "audio_latent": audio_latent})
 
-        # --- tokenize: anchors and injected frames present as <Picture i>
-        #     (token-identical to the fl2va images= path, minimax.py:153-179)
+        # --- tokenize: identity refs keep <Picture 1..N>; anchor/injected frames
+        #     come AFTER them so prompt numbering never shifts when seams engage
         anchor_imgs = [kf.pop("image") for kf in keyframes if "image" in kf]
         if ref_blocks:
-            items = [{"type": "image", "data": img} for img in anchor_imgs] + ref_items
+            identity_items = [it for it in ref_items if it["type"] == "image"]
+            av_items = [it for it in ref_items if it["type"] != "image"]
+            items = (identity_items
+                     + [{"type": "image", "data": img} for img in anchor_imgs]
+                     + av_items)
             tokens = clip.tokenize(prompt, minimax_ref_items=items)
         else:
             tokens = clip.tokenize(prompt, images=anchor_imgs)
