@@ -47,6 +47,8 @@ HINTS = """\
 # Beat-sheet hints — one per shot; Claude turns each into a full H3 prompt.
 the main character turns to camera as the first phrase hits
 wide shot, the scene opens up, movement follows the rhythm
+close on her hands, the beat doubles, motion sharpens
+she walks straight at the lens, the section peaks
 """
 
 NOTE = """## Long-form chain — how it works
@@ -323,35 +325,39 @@ def main():
 
         return {"gs": gs, "sampler": p, "save": save, "seam": seam, "x": x}
 
-    s0 = shot_block(-1150, 0, None)
-    s1 = shot_block(-30, 1, s0)
+    blocks, prev_blk = [], None
+    for k in range(4):
+        prev_blk = shot_block(-1150 + k * 1120, k, prev_blk)
+        blocks.append(prev_blk)
 
     # ---- FINAL CUT --------------------------------------------------------
-    asm = b.add("SyntaxAssembleTimeline", (1120, -650), (320, 160), [RUN_ID, False],
+    fx = -1150 + 4 * 1120
+    asm = b.add("SyntaxAssembleTimeline", (fx, -650), (320, 160), [RUN_ID, False],
                 ins=[("shotlist", "SYNTAX_SHOTLIST"), ("audio", "AUDIO"),
                      ("wait_for", "IMAGE"), conv("run_id", "STRING")],
                 outs=[("images", "IMAGE"), ("audio", "AUDIO"), ("report", "STRING")],
                 title="FINAL CUT — assemble to the beat")
     b.link(shotlist, 0, asm, "shotlist", "SYNTAX_SHOTLIST")
     b.link(song, 0, asm, "audio", "AUDIO")
-    b.link(s0["gs"], 7, asm, "run_id", "STRING")
-    b.link(s1["save"], 0, asm, "wait_for", "IMAGE")  # assembly waits for the last shot
-    fv = b.add("CreateVideo", (1120, -440), (260, 120), [24.0, 8],
+    b.link(blocks[0]["gs"], 7, asm, "run_id", "STRING")
+    b.link(blocks[-1]["save"], 0, asm, "wait_for", "IMAGE")  # waits for the LAST shot
+    fv = b.add("CreateVideo", (fx, -440), (260, 120), [24.0, 8],
                ins=[("images", "IMAGE"), ("audio", "AUDIO")], outs=[("VIDEO", "VIDEO")])
-    fs = b.add("SaveVideo", (1120, -260), (280, 140),
+    fs = b.add("SaveVideo", (fx, -260), (280, 140),
                ["syntax_longform/final", "mp4", "h264"],
                ins=[("video", "VIDEO")], outs=[], title="Save the music video")
     b.link(asm, 0, fv, "images", "IMAGE")
     b.link(asm, 1, fv, "audio", "AUDIO")
     b.link(fv, 0, fs, "video", "VIDEO")
-    b.add("MarkdownNote", (1120, -80), (480, 420), [NOTE], title="How to use / extend")
+    b.add("MarkdownNote", (fx, -80), (480, 420), [NOTE], title="How to use / extend")
 
     b.group("MODELS + SAMPLER (shared)", -2480, -730, 440, 1180, "#444488")
     b.group("SONG / BEAT / CONCEPT", -2030, -730, 420, 1080, "#3f789e")
     b.group("REFERENCES", -1590, -730, 380, 1760, "#88663f")
-    b.group("SHOT 0", -1180, -730, 1090, 1220, "#3f6688")
-    b.group("SHOT 1", -60, -730, 1090, 1220, "#3f8866")
-    b.group("FINAL CUT", 1090, -730, 560, 1120, "#3f8855")
+    shot_colors = ["#3f6688", "#3f8866", "#886a3f", "#883f66"]
+    for k in range(4):
+        b.group(f"SHOT {k}", -1180 + k * 1120, -800, 1090, 1320, shot_colors[k])
+    b.group("FINAL CUT", fx - 30, -730, 560, 1120, "#3f8855")
 
     wf = b.dump()
     nodes = {n["id"]: n for n in wf["nodes"]}
