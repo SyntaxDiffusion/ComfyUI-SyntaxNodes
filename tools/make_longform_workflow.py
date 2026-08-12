@@ -135,7 +135,9 @@ def main():
     lora = b.add("LoraLoaderModelOnly", (-2450, -520), (360, 82), [TURBO, 1.0],
                  ins=[("model", "MODEL")], outs=[("MODEL", "MODEL")],
                  title="Turbo LoRA (4-step)")
-    prev = b.add("ModelPreviewOverrideKJ", (-2450, -390), (360, 150),
+    shift = b.add("MiniMaxH3SigmaShift", (-2450, -410), (360, 106), [12.0, 3.0],
+                  ins=[("model", "MODEL")], outs=[("MODEL", "MODEL")])
+    prev = b.add("ModelPreviewOverrideKJ", (-2450, -280), (360, 150),
                  [1024, 80, True, 1, 12, ""],
                  ins=[("model", "MODEL")], outs=[("MODEL", "MODEL")],
                  title="TAEH3 live preview")
@@ -152,7 +154,8 @@ def main():
                   ins=[("model", "MODEL")], outs=[("SIGMAS", "SIGMAS")],
                   title="4-step turbo schedule")
     b.link(unet, 0, lora, "model", "MODEL")
-    b.link(lora, 0, prev, "model", "MODEL")
+    b.link(lora, 0, shift, "model", "MODEL")
+    b.link(shift, 0, prev, "model", "MODEL")
     b.link(prev, 0, sched, "model", "MODEL")
 
     # ---- SONG / TIMELINE / CONCEPT ---------------------------------------
