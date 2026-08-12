@@ -63,6 +63,10 @@ class SyntaxMiniMaxH3ContextToVideo:
                     "tooltip": "'match' scales refs toward the generation's pixel area (cheaper); 'max' keeps identity fidelity"}),
                 "max_context_frames": ("INT", {"default": 22, "min": 5, "max": 362, "step": 17,
                     "tooltip": "Trailing frames of context used (snapped down to the 17k+5 grid)"}),
+                "anchor_mode": (["head", "before"], {"default": "head",
+                    "tooltip": "Where the motion-pinned tail sits: 'head' occupies frames 0..N-1 "
+                               "(trim them after decode); 'before' pins at negative time ending at -1 "
+                               "- no overlap, no trim, every generated frame usable (experimental)"}),
             },
         }
 
@@ -78,7 +82,7 @@ class SyntaxMiniMaxH3ContextToVideo:
               first_frame=None, last_frame=None, ref_images=None,
               context_frames=None, context_audio=None, context_latent=None,
               inject_frames=None, inject_at="", ref_audio=None,
-              context_size="match", max_context_frames=22):
+              context_size="match", max_context_frames=22, anchor_mode="head"):
         # Lazy: inside ComfyUI these are already loaded; importing at module
         # top would boot the whole app during unit test collection.
         import comfy_extras.nodes_minimax_h3 as h3
@@ -137,23 +141,26 @@ class SyntaxMiniMaxH3ContextToVideo:
                                      "tail slice would misalign")
                 ensure_patched()
                 tail = video[:1, :, -k_lat:]
-                head_pins = set()
+                # 'before': history at negative time ending at -1 (NikoDemon's
+                # zero-overlap mode) - the clip starts fresh at frame 0, nothing
+                # to trim. 'head': pins occupy frames 0..ctx-1, trim after decode.
+                shift = -ctx_px if anchor_mode == "before" else 0
+                pin_positions = set()
                 for j, off in enumerate(pixel_tail_offsets(k_lat)):
-                    keyframes.append({"resolved_frame_index": 0, MC_KEY: off,
+                    keyframes.append({"resolved_frame_index": 0, MC_KEY: off + shift,
                                       "latent": tail[:, :, j:j + 1].clone()})
-                    head_pins.add(off)
-                # anchors/injections colliding with the pinned head lose (the
-                # pins carry real motion); keep everything else
+                    pin_positions.add(off + shift)
+                # anchors/injections colliding with pins lose (pins carry real motion)
                 kept = []
                 for kf in keyframes:
                     p = kf.get(MC_KEY, kf["resolved_frame_index"])
-                    if "image" in kf and p in head_pins:
+                    if "image" in kf and p in pin_positions:
                         print(f"[SyntaxMiniMaxH3ContextToVideo] frame at {p} superseded "
-                              f"by the motion-pinned head")
+                              f"by the motion pin")
                         continue
                     kept.append(kf)
                 keyframes = kept
-                trim_frames = ctx_px
+                trim_frames = 0 if anchor_mode == "before" else ctx_px
             else:
                 print("[SyntaxMiniMaxH3ContextToVideo] context_latent too short to pin — skipped")
 

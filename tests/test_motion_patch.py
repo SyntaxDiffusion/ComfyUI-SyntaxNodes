@@ -61,6 +61,17 @@ def test_full_pinned_layout():
     # 40 units/s clock: pinned audio END == pinned video region end
     assert abs((FRAME_RESCALE * 22) - (22 / 24 * 40)) < 1e-9
 
+    # 'before' mode: negative pins sit just before frame 0 on the same clock
+    neg = [{"resolved_frame_index": 0, MC_KEY: off - 22, "latent": None}
+           for off in pixel_tail_offsets(k_lat)]
+    layout3 = mm.PackedLayout(text_len, lt, lh, lw, at, keyframes=neg, frame_count=fc)
+    cond3 = [(a, b) for a, b, k in layout3.segments if k == "cond"]
+    first_t = float(layout3.position_ids[cond3[0][0], 0])
+    assert abs(first_t - (text_len + FRAME_RESCALE * -22)) < 1e-9
+    # last pin covers pixels -4..-1: strictly before the target's frame-0 time
+    last_t = float(layout3.position_ids[cond3[-1][0], 0])
+    assert last_t < float(text_len)
+
 
 if __name__ == "__main__":
     test_shared_constants_mirror_core()
