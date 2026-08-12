@@ -323,13 +323,18 @@ class SyntaxTailFrames:
 class SyntaxAssembleTimeline:
     @classmethod
     def INPUT_TYPES(cls):
-        return {"required": {
-            "shotlist": (SHOTLIST_T,),
-            "audio": ("AUDIO",),
-            "run_id": ("STRING", {"default": "mv_run"}),
-            "missing_ok": ("BOOLEAN", {"default": False,
-                "tooltip": "Skip missing shots (their beat window is dropped from the cut) instead of erroring"}),
-        }}
+        return {
+            "required": {
+                "shotlist": (SHOTLIST_T,),
+                "audio": ("AUDIO",),
+                "run_id": ("STRING", {"default": "mv_run"}),
+                "missing_ok": ("BOOLEAN", {"default": False,
+                    "tooltip": "Skip missing shots (their beat window is dropped from the cut) instead of erroring"}),
+            },
+            "optional": {
+                "wait_for": ("IMAGE", {"tooltip": "Execution-order gate: wire the LAST shot's SaveShot images here so assembly runs after every shot has cached. The data itself is unused."}),
+            },
+        }
 
     RETURN_TYPES = ("IMAGE", "AUDIO", "STRING")
     RETURN_NAMES = ("images", "audio", "report")
@@ -337,7 +342,7 @@ class SyntaxAssembleTimeline:
     CATEGORY = "SyntaxNodes/MiniMaxH3/Timeline"
     DESCRIPTION = "Trim every cached shot to its exact beat window, concatenate, and mux the original track."
 
-    def assemble(self, shotlist, audio, run_id, missing_ok=False):
+    def assemble(self, shotlist, audio, run_id, missing_ok=False, wait_for=None):
         shots, fps = shotlist["shots"], shotlist["fps"]
         parts, lines, kept_shots = [], [], []
         for k, s in enumerate(shots):

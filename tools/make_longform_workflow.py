@@ -138,9 +138,9 @@ def main():
     shift = b.add("MiniMaxH3SigmaShift", (-2450, -410), (360, 106), [12.0, 3.0],
                   ins=[("model", "MODEL")], outs=[("MODEL", "MODEL")])
     prev = b.add("ModelPreviewOverrideKJ", (-2450, -280), (360, 150),
-                 [1024, 80, True, 1, 12, ""],
+                 [1024, 80, True, 1, 12, "none"],
                  ins=[("model", "MODEL")], outs=[("MODEL", "MODEL")],
-                 title="TAEH3 live preview")
+                 title="Live preview (no TAEH3 file installed - standard preview)")
     clip = b.add("CLIPLoader", (-2450, -190), (360, 106), [CLIPN, "minimax", "default"],
                  outs=[("CLIP", "CLIP")])
     vvae = b.add("VAELoader", (-2450, -30), (360, 58),
@@ -314,14 +314,15 @@ def main():
     s1 = shot_block(-30, 1, s0)
 
     # ---- FINAL CUT --------------------------------------------------------
-    asm = b.add("SyntaxAssembleTimeline", (1120, -650), (320, 140), [RUN_ID, False],
+    asm = b.add("SyntaxAssembleTimeline", (1120, -650), (320, 160), [RUN_ID, False],
                 ins=[("shotlist", "SYNTAX_SHOTLIST"), ("audio", "AUDIO"),
-                     conv("run_id", "STRING")],
+                     ("wait_for", "IMAGE"), conv("run_id", "STRING")],
                 outs=[("images", "IMAGE"), ("audio", "AUDIO"), ("report", "STRING")],
                 title="FINAL CUT — assemble to the beat")
     b.link(shotlist, 0, asm, "shotlist", "SYNTAX_SHOTLIST")
     b.link(song, 0, asm, "audio", "AUDIO")
     b.link(s0["gs"], 7, asm, "run_id", "STRING")
+    b.link(s1["save"], 0, asm, "wait_for", "IMAGE")  # assembly waits for the last shot
     fv = b.add("CreateVideo", (1120, -440), (260, 120), [24.0, 8],
                ins=[("images", "IMAGE"), ("audio", "AUDIO")], outs=[("VIDEO", "VIDEO")])
     fs = b.add("SaveVideo", (1120, -260), (280, 140),
