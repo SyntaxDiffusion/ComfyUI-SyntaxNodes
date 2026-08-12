@@ -245,6 +245,8 @@ class SyntaxSaveShot:
             "optional": {
                 "trim_head": ("INT", {"default": 0, "min": 0, "max": 10000,
                     "tooltip": "Pinned context frames to drop from the cached IMAGES (wire MotionContext.trim_frames). The latent is cached untrimmed - the next shot chains from its real tail."}),
+                "exact_frames": ("INT", {"default": 0, "min": 0, "max": 10000,
+                    "tooltip": "Beat-window length (wire GetShot.exact_frames): the images OUTPUT is cut to it so the next shot's anchor/context come from the frames that actually make the final cut. 0 = full clip. Cache is unaffected."}),
             },
         }
 
@@ -254,7 +256,7 @@ class SyntaxSaveShot:
     OUTPUT_NODE = True
     CATEGORY = "SyntaxNodes/MiniMaxH3/Timeline"
 
-    def save(self, images, latent, index, run_id, trim_head=0):
+    def save(self, images, latent, index, run_id, trim_head=0, exact_frames=0):
         samples = latent["samples"]
         if not getattr(samples, "is_nested", False):
             raise ValueError("SaveShot expects a MiniMax H3 AV latent")
@@ -264,9 +266,11 @@ class SyntaxSaveShot:
         torch.save({"images": (out_images.clamp(0, 1) * 255).to(torch.uint8).cpu(),
                     "latent_video": video.detach().cpu(),
                     "latent_audio": audio_lat.detach().cpu()}, path)
-        info = f"shot {index:03d} cached: {out_images.shape[0]}f -> {path}"
+        visible = out_images[:exact_frames] if exact_frames > 0 else out_images
+        info = (f"shot {index:03d} cached: {out_images.shape[0]}f "
+                f"(visible {visible.shape[0]}f) -> {path}")
         print(f"[SyntaxSaveShot] {info}")
-        return (out_images, info)
+        return (visible, info)
 
 
 class SyntaxLoadPrevShot:

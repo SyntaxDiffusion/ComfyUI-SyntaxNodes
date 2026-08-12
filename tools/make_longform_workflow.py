@@ -35,9 +35,9 @@ PIPELINE ADDENDUM — Syntax long-form chain (ONE shot per call):
   mid-action from that frame.
 - OPENING SHOT: no previous shot; compose freely from the identity references
   and skip the alignment line.
-- Remaining tiles of the attached image are identity references <Picture 1>..
-  <Picture 4> in reading order (ignore black tiles). Refer to recurring
-  characters by their <Picture i>.
+- Remaining tiles of the attached image are the identity references
+  (<Picture 1>, <Picture 2>, ...) in reading order (ignore black tiles).
+  Refer to recurring characters by their <Picture i>.
 - The audio is LOCKED to a real song slice: keep overall_soundscape and
   non_diegetic minimal and music-consistent; describe on-screen PERFORMANCE.
 - Output ONLY the final prompt text. No commentary, no markdown."""
@@ -50,7 +50,10 @@ wide shot, the scene opens up, movement follows the rhythm
 
 NOTE = """## Long-form chain — how it works
 - Every shot is a visible block: its own seed, steps, prompt (via Claude),
-  audio slice and previous-shot seams (tail frames + pinned latent).
+  audio slice, and previous-shot seams: last VISIBLE frame as the first_frame
+  anchor + previous 22 VISIBLE frames as <Video 1> context. "Visible" means
+  the frames that survive the beat cut - SaveShot outputs exactly those, so
+  the next shot continues from what the viewer actually saw (no time-skip).
 - EXTEND: select a SHOT group, Ctrl+C/Ctrl+V, bump the GetShot index and
   SaveShot index widgets, and rewire 4 links from the previous block:
   images->TailFrames nodes, latent->context_latent, done. (Or convert a
@@ -176,26 +179,18 @@ def main():
     b.link(song, 0, beat, "audio", "AUDIO")
     b.link(beat, 0, shotlist, "timeline", "SYNTAX_TIMELINE")
 
-    # ---- REFERENCES -------------------------------------------------------
+    # ---- REFERENCES (two identity refs; add more via extra ImageBatch) ----
     refs = []
-    for i in range(4):
+    for i in range(2):
         refs.append(b.add("LoadImage", (-1560, -650 + i * 340), (300, 314),
                           ["example.png", "image"],
                           outs=[("IMAGE", "IMAGE"), ("MASK", "MASK")],
                           title=f"<Picture {i + 1}> reference"))
-    ib1 = b.add("ImageBatch", (-1560, 720), (220, 60), [],
-                ins=[("image1", "IMAGE"), ("image2", "IMAGE")], outs=[("IMAGE", "IMAGE")])
-    ib2 = b.add("ImageBatch", (-1560, 820), (220, 60), [],
-                ins=[("image1", "IMAGE"), ("image2", "IMAGE")], outs=[("IMAGE", "IMAGE")])
-    ib3 = b.add("ImageBatch", (-1560, 920), (220, 60), [],
+    ib3 = b.add("ImageBatch", (-1560, 40), (220, 60), [],
                 ins=[("image1", "IMAGE"), ("image2", "IMAGE")], outs=[("IMAGE", "IMAGE")],
                 title="ref batch (each frame = a <Picture>)")
-    b.link(refs[0], 0, ib1, "image1", "IMAGE")
-    b.link(refs[1], 0, ib1, "image2", "IMAGE")
-    b.link(refs[2], 0, ib2, "image1", "IMAGE")
-    b.link(refs[3], 0, ib2, "image2", "IMAGE")
-    b.link(ib1, 0, ib3, "image1", "IMAGE")
-    b.link(ib2, 0, ib3, "image2", "IMAGE")
+    b.link(refs[0], 0, ib3, "image1", "IMAGE")
+    b.link(refs[1], 0, ib3, "image2", "IMAGE")
 
     # ---- one shot block ---------------------------------------------------
     def shot_block(x, k, prev_block):
@@ -220,7 +215,7 @@ def main():
         if prev_block:
             tail1 = b.add("SyntaxTailFrames", (x, -220), (240, 80), [1],
                           ins=[("images", "IMAGE")], outs=[("IMAGE", "IMAGE")],
-                          title="prev final frame")
+                          title="prev LAST VISIBLE frame (anchor)")
             b.link(prev_block["save"], 0, tail1, "images", "IMAGE")
             ibc = b.add("ImageBatch", (x + 250, -220), (200, 60), [],
                         ins=[("image1", "IMAGE"), ("image2", "IMAGE")],
@@ -230,7 +225,7 @@ def main():
             claude_img = ibc
             tail22 = b.add("SyntaxTailFrames", (x, -110), (240, 80), [22],
                            ins=[("images", "IMAGE")], outs=[("IMAGE", "IMAGE")],
-                           title="prev tail (context)")
+                           title="prev 22 VISIBLE frames (<Video 1>)")
             b.link(prev_block["save"], 0, tail22, "images", "IMAGE")
         else:
             claude_img = ib3
@@ -253,8 +248,11 @@ def main():
         b.link(cl, 0, seam, "prompt", "STRING")
         b.link(gs, 1, seam, "length", "INT")
         if prev_block:
+            # anchor + <Video 1> context, both from the VISIBLE (beat-cut) frames.
+            # Latent motion pinning (context_latent) is deliberately unwired: it
+            # forced trim bookkeeping and its raw-tail frames sit past the cut.
+            b.link(tail1, 0, seam, "first_frame", "IMAGE")
             b.link(tail22, 0, seam, "context_frames", "IMAGE")
-            b.link(prev_block["sampler"], 0, seam, "context_latent", "LATENT")
 
         lock = b.add("SyntaxMiniMaxH3AudioLock", (x + 380, -170), (300, 150),
                      [1.0, "trim_pad"],
@@ -287,17 +285,18 @@ def main():
                     ins=[("samples", "LATENT"), ("vae", "VAE")], outs=[("IMAGE", "IMAGE")])
         b.link(p, 0, dec, "samples", "LATENT")
         b.link(vvae, 0, dec, "vae", "VAE")
-        save = b.add("SyntaxSaveShot", (x + 740, -520), (280, 170), [k, RUN_ID, 0],
+        save = b.add("SyntaxSaveShot", (x + 740, -520), (280, 190), [k, RUN_ID, 0, 0],
                      ins=[("images", "IMAGE"), ("latent", "LATENT"),
                           conv("index", "INT"), conv("run_id", "STRING"),
-                          conv("trim_head", "INT")],
+                          conv("trim_head", "INT"), conv("exact_frames", "INT")],
                      outs=[("images", "IMAGE"), ("info", "STRING")],
-                     title=f"Shot {k}: cache")
+                     title=f"Shot {k}: cache (outputs VISIBLE frames)")
         b.link(dec, 0, save, "images", "IMAGE")
         b.link(p, 0, save, "latent", "LATENT")
         b.link(gs, 6, save, "index", "INT")
         b.link(gs, 7, save, "run_id", "STRING")
         b.link(seam, 2, save, "trim_head", "INT")
+        b.link(gs, 2, save, "exact_frames", "INT")
 
         pv = b.add("CreateVideo", (x + 740, -280), (260, 120), [24.0, 8],
                    ins=[("images", "IMAGE"), ("audio", "AUDIO")], outs=[("VIDEO", "VIDEO")])
