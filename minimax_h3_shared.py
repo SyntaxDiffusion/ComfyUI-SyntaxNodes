@@ -96,6 +96,57 @@ def parse_positions(s, frame_count):
     return out
 
 
+def slerp(alpha, low, high):
+    """Spherical interpolation of two tensors (flattened), recombining the
+    original magnitudes so alpha 0 -> low and 1 -> high exactly. Falls back to
+    linear interpolation when the endpoints are near-colinear."""
+    shape = low.shape
+    lo = low.reshape(-1).float()
+    hi = high.reshape(-1).float()
+    lo_n = lo / (torch.norm(lo) + 1e-7)
+    hi_n = hi / (torch.norm(hi) + 1e-7)
+    dot = torch.clamp(torch.dot(lo_n, hi_n), -1.0, 1.0)
+    if torch.abs(dot) > 0.9995:
+        out = (1.0 - alpha) * lo + alpha * hi
+        return out.reshape(shape).to(low.dtype)
+    theta = torch.acos(dot)
+    sin_theta = torch.sin(theta)
+    s0 = torch.sin((1.0 - alpha) * theta) / sin_theta
+    s1 = torch.sin(alpha * theta) / sin_theta
+    out = s0 * lo + s1 * hi
+    return out.reshape(shape).to(low.dtype)
+
+
+def morph_schedule(waypoints, frame_count, curve="ease"):
+    """Interior morph anchors between frame 0 and frame_count-1. Returns
+    [(pixel_pos, alpha), ...]: positions evenly spaced (linear in t) so the
+    anchors sit at even frames; alpha follows `curve` ('linear' or 'ease' =
+    smoothstep) so the BLEND eases while placement stays even. Positions are
+    strictly interior, de-duplicated, alpha monotonic increasing."""
+    if waypoints <= 0 or frame_count < 3:
+        return []
+    out, seen = [], set()
+    for i in range(1, waypoints + 1):
+        t = i / (waypoints + 1)
+        pos = int(round(t * (frame_count - 1)))
+        alpha = t * t * (3.0 - 2.0 * t) if curve == "ease" else t
+        if pos <= 0 or pos >= frame_count - 1 or pos in seen:
+            continue
+        seen.add(pos)
+        out.append((pos, alpha))
+    return out
+
+
+def morph_interior_keyframes(lat_a, lat_b, frame_count, waypoints, curve, mc_key):
+    """Latent-only keyframes for the interior of a morph: each is a slerp of the
+    two endpoint latents pinned at an interior pixel-frame via `mc_key`. No
+    'image' key -> contributes its latent through the keyframe/carrier path
+    without being tokenized as a <Picture> reference."""
+    return [{"resolved_frame_index": 0, mc_key: pos,
+             "latent": slerp(alpha, lat_a, lat_b)}
+            for pos, alpha in morph_schedule(waypoints, frame_count, curve)]
+
+
 def build_carrier_blocks(keyframes, latent_h, latent_w):
     """Ref blocks of an unknown kind. PackedLayout's refs loop skips kinds it
     doesn't recognize (comfy/ldm/minimax/model.py:336-377), but
