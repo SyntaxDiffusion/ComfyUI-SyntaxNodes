@@ -38,7 +38,7 @@ def main():
                   outs=[("IMAGE", "IMAGE"), ("MASK", "MASK")], title="Image B -> last frame")
 
     morph = b.add("SyntaxMiniMaxH3ImageMorph", (-150, -300), (360, 340),
-                  [864, 480, 22, 3, "ease",
+                  [864, 480, 22, 6, 0.5,
                    "a single red flower, close up, soft light",
                    "a woman standing, close up, soft light"],
                   ins=[("clip", "CLIP"), ("vae", "VAE"),

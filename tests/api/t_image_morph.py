@@ -26,7 +26,7 @@ WF = {
     "ib": {"class_type": "LoadImage", "inputs": {"image": B}},
     "morph": {"class_type": "SyntaxMiniMaxH3ImageMorph", "inputs": {
         "clip": ["c", 0], "vae": ["vv", 0], "image_a": ["ia", 0], "image_b": ["ib", 0],
-        "width": 768, "height": 448, "length": 22, "waypoints": 3, "blend_curve": "ease",
+        "width": 768, "height": 448, "length": 22, "anchors": 6, "overlap": 0.5,
         "prompt_a": "a single red flower, close up", "prompt_b": "a woman standing, close up"}},
     "noise": {"class_type": "RandomNoise", "inputs": {"noise_seed": 777}},
     "guide": {"class_type": "BasicGuider", "inputs": {"model": ["lora", 0], "conditioning": ["morph", 0]}},

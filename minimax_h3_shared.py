@@ -147,6 +147,40 @@ def morph_interior_keyframes(lat_a, lat_b, frame_count, waypoints, curve, mc_key
             for pos, alpha in morph_schedule(waypoints, frame_count, curve)]
 
 
+def morph_copresence_keyframes(lat_a, lat_b, frame_count, anchors, overlap, mc_key):
+    """Dual-anchor co-presence keyframes for a two-image transition. Instead of
+    blending A and B into one muddy anchor (a dissolve), pin the two CLEAN
+    latents as SEPARATE keyframes across the clip so that, in a central overlap
+    band, the SAME output frames are conditioned by BOTH. Separate token rows at
+    the same RoPE t coexist -- H3 does not average them (model.py:314-331) -- so
+    the video model renders both elements and hands off over time: A -> both -> B.
+
+    Latent-only (no 'image'): pinned via `mc_key`, not tokenized as a <Picture>.
+
+    anchors: interior anchor positions sampled evenly in (0, frame_count-1).
+    overlap: central fraction of the clip where BOTH latents are pinned (0..1).
+    """
+    if anchors <= 0 or frame_count < 3:
+        return []
+    span = max(0.0, min(1.0, overlap))
+    lo, hi = 0.5 - span / 2.0, 0.5 + span / 2.0
+    kfs, seen = [], set()
+    for i in range(1, anchors + 1):
+        t = i / (anchors + 1)
+        pos = int(round(t * (frame_count - 1)))
+        if pos <= 0 or pos >= frame_count - 1 or pos in seen:
+            continue
+        seen.add(pos)
+        latents = []
+        if t <= hi:                       # A present from the start through the band
+            latents.append(lat_a)
+        if t >= lo:                       # B present from the band through the end
+            latents.append(lat_b)
+        for lat in latents:
+            kfs.append({"resolved_frame_index": 0, mc_key: pos, "latent": lat})
+    return kfs
+
+
 def build_carrier_blocks(keyframes, latent_h, latent_w):
     """Ref blocks of an unknown kind. PackedLayout's refs loop skips kinds it
     doesn't recognize (comfy/ldm/minimax/model.py:336-377), but

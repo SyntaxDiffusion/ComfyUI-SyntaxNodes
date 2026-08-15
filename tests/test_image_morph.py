@@ -8,7 +8,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import torch
 
-from minimax_h3_shared import slerp, morph_schedule, morph_interior_keyframes
+from minimax_h3_shared import (slerp, morph_schedule, morph_interior_keyframes,
+                               morph_copresence_keyframes)
 
 
 def test_slerp_endpoints():
@@ -49,8 +50,44 @@ def test_morph_interior_keyframes():
     assert positions == sorted(set(positions))
 
 
+def test_morph_copresence_keyframes():
+    a = torch.randn(1, 16, 2, 30, 54)
+    b = torch.randn(1, 16, 2, 30, 54)
+    kfs = morph_copresence_keyframes(a, b, 22, 6, 0.5, "syntax_motion_index")
+
+    from collections import defaultdict
+    by_pos = defaultdict(list)
+    for kf in kfs:
+        assert "image" not in kf                       # latent-only (not a <Picture>)
+        assert kf["resolved_frame_index"] == 0
+        assert "syntax_motion_index" in kf
+        # CLEAN latents only - never a blend/slerp
+        assert torch.equal(kf["latent"], a) or torch.equal(kf["latent"], b)
+        by_pos[kf["syntax_motion_index"]].append(kf["latent"])
+
+    positions = sorted(by_pos)
+
+    def has(lat, lats):
+        return any(torch.equal(lat, x) for x in lats)
+
+    # a central position carries BOTH a and b (co-presence, same frame)
+    assert any(has(a, by_pos[p]) and has(b, by_pos[p]) for p in positions)
+    # earliest anchor is A-only, latest is B-only (the transition direction)
+    assert all(torch.equal(x, a) for x in by_pos[positions[0]])
+    assert all(torch.equal(x, b) for x in by_pos[positions[-1]])
+
+    # overlap 0 -> no position carries both (hard handoff); 1 -> every anchor both
+    none_both = morph_copresence_keyframes(a, b, 22, 6, 0.0, "syntax_motion_index")
+    bp = defaultdict(list)
+    for kf in none_both:
+        bp[kf["syntax_motion_index"]].append(kf["latent"])
+    assert not any(has(a, bp[p]) and has(b, bp[p]) for p in bp)
+    assert morph_copresence_keyframes(a, b, 22, 0, 0.5, "syntax_motion_index") == []
+
+
 if __name__ == "__main__":
     test_slerp_endpoints()
     test_morph_schedule()
     test_morph_interior_keyframes()
+    test_morph_copresence_keyframes()
     print("test_image_morph: ALL PASS")

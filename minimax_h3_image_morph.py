@@ -1,21 +1,23 @@
 """Two-image contextual morph for MiniMax H3 (SyntaxNodes).
 
-Drop image A and image B; produce a short clip that MORPHS A->B and, across its
-interior, passes through genuine MIXED frames where both elements coexist. The
-mix rides the latent/keyframe path, NOT <Picture> references: A and B are the
-fl2va first/last anchors, and interior waypoints are latent SLERP blends pinned
-as latent-only keyframes (via the runtime layout patch). H3 denoises around each
-blended anchor into a coherent both-elements frame.
+Drop image A and image B; produce a short clip in which BOTH elements are
+genuinely present across the transition and hand off over time (A -> both -> B).
+The two CLEAN latents are pinned as SEPARATE conditioning anchors, NOT blended:
+across a central overlap band the same output frames are conditioned by both
+(separate token rows at the same RoPE t coexist without averaging), so a video
+model renders both elements rather than a dissolve. Never a slerp, never a
+<Picture> ref: A and B are the fl2va first/last anchors, and interior anchors
+are latent-only keyframes pinned via the runtime layout patch.
 
-Optional prompt_a/prompt_b LERP the text conditioning alongside the visual blend.
+Optional prompt_a/prompt_b LERP the text conditioning alongside the visual handoff.
 """
 
 try:
-    from .minimax_h3_shared import build_carrier_blocks, morph_interior_keyframes
+    from .minimax_h3_shared import build_carrier_blocks, morph_copresence_keyframes
     from .minimax_h3_motion_patch import MC_KEY, ensure_patched
     from .style_travel import lerp_conditioning
 except ImportError:  # direct import in unit tests
-    from minimax_h3_shared import build_carrier_blocks, morph_interior_keyframes
+    from minimax_h3_shared import build_carrier_blocks, morph_copresence_keyframes
     from minimax_h3_motion_patch import MC_KEY, ensure_patched
     from style_travel import lerp_conditioning
 
@@ -33,9 +35,11 @@ class SyntaxMiniMaxH3ImageMorph:
                 "height": ("INT", {"default": 480, "min": 32, "max": 8192, "step": 32}),
                 "length": ("INT", {"default": 22, "min": 5, "max": 3600, "step": 17,
                     "tooltip": "Clip frames (snapped to the 17k+5 grid)"}),
-                "waypoints": ("INT", {"default": 3, "min": 0, "max": 15,
-                    "tooltip": "Interior latent-slerp anchors the morph passes through"}),
-                "blend_curve": (["ease", "linear"], {"default": "ease"}),
+                "anchors": ("INT", {"default": 6, "min": 0, "max": 30,
+                    "tooltip": "Interior anchor points where the clean latents are pinned"}),
+                "overlap": ("FLOAT", {"default": 0.5, "min": 0.0, "max": 1.0, "step": 0.05,
+                    "tooltip": "Central fraction of the clip where BOTH images are pinned "
+                               "(0 = hard handoff, 1 = both present the whole clip)"}),
             },
             "optional": {
                 "prompt_a": ("STRING", {"multiline": True, "dynamicPrompts": True}),
@@ -49,12 +53,12 @@ class SyntaxMiniMaxH3ImageMorph:
     RETURN_NAMES = ("positive", "latent")
     FUNCTION = "build"
     CATEGORY = "SyntaxNodes/MiniMaxH3"
-    DESCRIPTION = ("Two-image contextual morph: A and B as fl2va anchors, interior "
-                   "latent-slerp waypoints pinned as latent-only keyframes so both "
-                   "elements mix through the conditioning path (not <Picture> refs).")
+    DESCRIPTION = ("Two-image transition where BOTH elements are present and hand off "
+                   "over time (A -> both -> B): the two clean latents are pinned as "
+                   "separate co-present anchors, never blended and never <Picture> refs.")
 
     def build(self, clip, vae, image_a, image_b, width, height, length,
-              waypoints, blend_curve, prompt_a="", prompt_b="",
+              anchors, overlap, prompt_a="", prompt_b="",
               audio_vae=None, ref_audio=None):
         # Lazy: inside ComfyUI these are already loaded; importing at module top
         # would boot the whole app during unit-test collection.
@@ -73,9 +77,10 @@ class SyntaxMiniMaxH3ImageMorph:
             {"resolved_frame_index": 0, "latent": lat_a, "image": img_a},
             {"resolved_frame_index": frame_count - 1, "latent": lat_b, "image": img_b},
         ]
-        # interior: latent-only slerp waypoints (the mix), pinned via MC_KEY
-        interior = morph_interior_keyframes(lat_a, lat_b, frame_count,
-                                            waypoints, blend_curve, MC_KEY)
+        # interior: the two CLEAN latents pinned as co-present anchors (A -> both
+        # -> B), latent-only, via MC_KEY. Never blended.
+        interior = morph_copresence_keyframes(lat_a, lat_b, frame_count,
+                                              anchors, overlap, MC_KEY)
         if interior:
             ensure_patched()
             keyframes.extend(interior)
