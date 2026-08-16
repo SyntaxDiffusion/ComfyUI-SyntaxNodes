@@ -16,14 +16,28 @@ Run (default 8 images, 30s window):
 Scale up (N images, duration seconds):
   & "G:\comfyui build\venv\Scripts\python.exe" tools\make_audio_image_chain_workflow.py 12 60
 """
+import io
 import json
+import os
 import sys
 
 from make_longform_workflow import B, conv, UNET, TURBO, CLIPN
 
+PACK = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DST = r"G:\comfyui build\ComfyUI\user\default\workflows\Syntax_H3_AudioImageChain.json"
 RUN_ID = "imgchain"
 
+# Per shot, Claude looks at the two images and writes the seam prompt (its system
+# prompt is the pack's H3 prompt guide). Instruction steers it to the both-in-scene
+# transition goal and to reference the images as <Picture 1>/<Picture 2>.
+CLAUDE_INSTRUCTION = (
+    "You are given TWO images batched together: the FIRST is <Picture 1>, the "
+    "SECOND is <Picture 2>. Write ONE MiniMax H3 video prompt for a single shot "
+    "that transitions from <Picture 1> to <Picture 2> while keeping BOTH visible "
+    "in the same frame, the focus shifting from the first to the second across the "
+    "shot. Reference them as <Picture 1> and <Picture 2>. Output ONLY the prompt.")
+
+# Fallback if a seam's prompt link is removed (normally Claude drives it).
 SCENE_PROMPT = (
     "A cinematic scene containing BOTH <Picture 1> and <Picture 2> together in the "
     "same frame; it opens on <Picture 1> and the focus gradually shifts to reveal "
@@ -45,6 +59,12 @@ def main(n_images=8, max_duration_s=30.0):
     # report shows the real count; tune bars_per_shot if it doesn't match.
     est_bars = max(1, round(max_duration_s * 0.5))
     bars_per_shot = max(1, round(est_bars / n_shots))
+    # Claude's system prompt = the pack's H3 prompt guide (same file the long-form
+    # builder uses). ShotList needs one non-empty line per shot; the seam prompt
+    # comes from Claude, so these are just placeholders that define the shots.
+    guide = io.open(os.path.join(PACK, "docs", "h3_prompt_guide_system.md"),
+                    encoding="utf-8-sig").read().strip()
+    script = "\n".join(f"transition {k + 1}" for k in range(n_shots))
     b = B()
 
     # ---- shared models -----------------------------------------------------
@@ -80,7 +100,7 @@ def main(n_images=8, max_duration_s=30.0):
                  outs=[("timeline", "SYNTAX_TIMELINE"), ("report", "STRING")],
                  title=f"Beat grid ({int(max_duration_s)}s window)")
     shotlist = b.add("SyntaxShotList", (-2000, -290), (340, 330),
-                     ["", bars_per_shot, 24, "", ""],
+                     [script, bars_per_shot, 24, "", ""],
                      ins=[("timeline", "SYNTAX_TIMELINE")],
                      outs=[("shotlist", "SYNTAX_SHOTLIST"), ("report", "STRING")],
                      title=f"~{n_shots} shots ({bars_per_shot} bars each) - check report")
@@ -113,10 +133,18 @@ def main(n_images=8, max_duration_s=30.0):
         b.link(imgs[k], 0, refs, "image1", "IMAGE")
         b.link(imgs[k + 1], 0, refs, "image2", "IMAGE")
 
+        # Claude reads the two images and writes this shot's prompt
+        cl = b.add("SyntaxClaudePrivate", (x + 340, -650), (320, 300),
+                   [CLAUDE_INSTRUCTION, "Login default", "high", guide, 1000 + k, "fixed"],
+                   ins=[("image", "IMAGE")], outs=[("text", "STRING")],
+                   title=f"shot {k}: Claude writes the prompt")
+        b.link(refs, 0, cl, "image", "IMAGE")
+
         seam = b.add("SyntaxMiniMaxH3ContextToVideo", (x, -310), (340, 400), list(SEAM_W),
                      ins=[("clip", "CLIP"), ("vae", "VAE"), ("audio_vae", "VAE"),
                           ("first_frame", "IMAGE"), ("last_frame", "IMAGE"),
-                          ("ref_images", "IMAGE"), conv("length", "INT")],
+                          ("ref_images", "IMAGE"), conv("prompt", "STRING"),
+                          conv("length", "INT")],
                      outs=[("positive", "CONDITIONING"), ("latent", "LATENT"),
                            ("trim_frames", "INT")],
                      title=f"shot {k}: img[{k}] -> img[{k + 1}]")
@@ -126,6 +154,7 @@ def main(n_images=8, max_duration_s=30.0):
         b.link(imgs[k], 0, seam, "first_frame", "IMAGE")
         b.link(imgs[k + 1], 0, seam, "last_frame", "IMAGE")
         b.link(refs, 0, seam, "ref_images", "IMAGE")
+        b.link(cl, 0, seam, "prompt", "STRING")       # Claude-written prompt
         b.link(gs, 1, seam, "length", "INT")          # beat window drives frame count
 
         noise = b.add("RandomNoise", (x, 130), (300, 82), [4210 + k, "fixed"],
@@ -189,6 +218,10 @@ def main(n_images=8, max_duration_s=30.0):
             "into beat-aligned windows; each image transition fills one window.\n"
             "- Mash any image into each image[i] slot; consecutive pairs become a "
             "both-in-scene transition (both as <Picture 1>/<Picture 2>).\n"
+            "- Per shot, Claude reads the two images and writes the prompt (system "
+            "prompt = the H3 guide). To hand-write a shot instead, disconnect its "
+            "Claude 'text' link and type into that seam's prompt box. Claude adds "
+            "~1-3 min/shot.\n"
             "- Each shot's LENGTH is wired from its beat window (gen_frames); shots are "
             "cut to their exact beat (exact_frames) and assembled with the track.\n"
             "- SHOT COUNT is tempo-dependent: bars_per_shot is estimated for ~120 BPM. "
