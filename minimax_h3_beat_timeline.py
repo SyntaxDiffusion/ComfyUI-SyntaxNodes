@@ -210,9 +210,24 @@ class SyntaxGetShot:
 
     def get(self, shotlist, audio, index, run_id):
         shots = shotlist["shots"]
-        if not 0 <= index < len(shots):
-            raise ValueError(f"shot index {index} out of range (0..{len(shots) - 1})")
-        s = shots[index]
+        if not shots:
+            raise ValueError("shotlist has no shots — check the Shot List script/beat grid")
+        # The graph has a fixed number of shot blocks, but the beat grid decides
+        # how many shots actually exist (tempo-dependent). If a block asks past
+        # the end, clamp to the last shot rather than crash the whole run — the
+        # block re-generates the last window and is ignored by AssembleTimeline
+        # (which only reads the real shot count). Returns the ORIGINAL index so
+        # this cache write never collides with a real shot's file.
+        lookup = index
+        if index >= len(shots):
+            print(f"[SyntaxGetShot] block index {index} >= shot count {len(shots)} — "
+                  f"clamping to {len(shots) - 1}. There are fewer beat shots than shot "
+                  f"blocks; lower bars_per_shot on the Shot List (or use fewer images) "
+                  f"to use every block.")
+            lookup = len(shots) - 1
+        elif index < 0:
+            lookup = 0
+        s = shots[lookup]
         fps = shotlist["fps"]
         sr = audio["sample_rate"]
         wave = audio["waveform"]
