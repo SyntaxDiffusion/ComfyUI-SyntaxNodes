@@ -99,11 +99,13 @@ def main(n_images=8, max_duration_s=30.0):
                  ins=[("audio", "AUDIO")],
                  outs=[("timeline", "SYNTAX_TIMELINE"), ("report", "STRING")],
                  title=f"Beat grid ({int(max_duration_s)}s window)")
+    # target_shots = n_shots: EXACTLY one beat-aligned shot per image pair,
+    # tempo-independent (no bars_per_shot guessing, no count mismatch).
     shotlist = b.add("SyntaxShotList", (-2000, -290), (340, 330),
-                     [script, bars_per_shot, 24, "", ""],
+                     [script, bars_per_shot, 24, "", "", n_shots],
                      ins=[("timeline", "SYNTAX_TIMELINE")],
                      outs=[("shotlist", "SYNTAX_SHOTLIST"), ("report", "STRING")],
-                     title=f"~{n_shots} shots ({bars_per_shot} bars each) - check report")
+                     title=f"exactly {n_shots} shots (target_shots) - tempo-independent")
     b.link(song, 0, beat, "audio", "AUDIO")
     b.link(beat, 0, shotlist, "timeline", "SYNTAX_TIMELINE")
 
@@ -224,10 +226,9 @@ def main(n_images=8, max_duration_s=30.0):
             "~1-3 min/shot.\n"
             "- Each shot's LENGTH is wired from its beat window (gen_frames); shots are "
             "cut to their exact beat (exact_frames) and assembled with the track.\n"
-            "- SHOT COUNT is tempo-dependent: bars_per_shot is estimated for ~120 BPM. "
-            "Run once and read the Shot List 'report' - if it makes more/fewer shots "
-            "than image pairs, bump bars_per_shot on the Shot List node (fewer bars = "
-            "more shots) or regenerate with a different image count.\n"
+            "- SHOT COUNT is locked: Shot List 'target_shots' = image pairs, so it "
+            "always makes exactly that many beat-aligned shots covering the track, "
+            "any tempo (set target_shots=0 to fall back to bars_per_shot).\n"
             "- Scale: make_audio_image_chain_workflow.py 12 60  (12 images, 60s).")
     b.add("MarkdownNote", (-1600, -700 + n_images * 150), (560, 220), [note], title="How to use")
 

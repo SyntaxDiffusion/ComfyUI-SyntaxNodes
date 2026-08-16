@@ -107,6 +107,46 @@ def build_shots(downbeats, duration, prompts, bars_per_shot, fps, style_prefix="
     return shots
 
 
+def build_shots_target(timeline, prompts, target, fps, style_prefix="", style_suffix=""):
+    """Exactly `target` beat-aligned shots covering the whole timeline. The
+    downbeat intervals (or the finer beat grid, if there aren't enough bars) are
+    distributed as evenly as possible across the shots, so the shot COUNT always
+    equals `target` no matter the tempo. Prompts are used in order, cycled if
+    fewer than `target`. This is the tempo-independent alternative to
+    bars_per_shot: the count matches your shot blocks every time."""
+    if target < 1 or not prompts:
+        return []
+    duration = float(timeline["duration"])
+    downbeats = [float(d) for d in timeline["downbeats"]]
+    beats = [float(b) for b in (timeline.get("beats") or [])]
+    start0 = downbeats[0]
+    if len(downbeats) - 1 >= target:                      # enough bars: snap to bars
+        grid = list(downbeats)
+    elif len([b for b in beats if start0 <= b <= duration]) >= target:  # snap to beats
+        grid = sorted(set([start0] + [b for b in beats if start0 < b < duration] + [duration]))
+    else:                                                 # not enough beats: even time split
+        grid = [start0 + (duration - start0) * k / target for k in range(target + 1)]
+    if grid[-1] < duration:
+        grid.append(duration)
+    n = len(grid) - 1
+    bounds = [min(round(k * n / target), n) for k in range(target + 1)]
+    shots = []
+    for i in range(target):
+        a = bounds[i]
+        b = min(max(bounds[i + 1], a + 1), n)
+        start = grid[a]
+        end = duration if i == target - 1 else grid[b]
+        if end <= start:                                  # degenerate: minimal forward slice
+            end = min(duration, start + max(1.0 / fps, (duration - start0) / target))
+        exact = max(1, round((end - start) * fps))
+        entry = prompts[i % len(prompts)]
+        prompt = " ".join(p for p in (style_prefix.strip(), entry["prompt"], style_suffix.strip()) if p)
+        shots.append({"prompt": prompt, "refs": entry["refs"], "start": float(start),
+                      "end": float(end), "exact_frames": int(exact),
+                      "gen_frames": int(align_frame_count(max(5, exact)))})
+    return shots
+
+
 class SyntaxBeatAnalyzer:
     @classmethod
     def INPUT_TYPES(cls):
@@ -162,6 +202,11 @@ class SyntaxShotList:
             "fps": ("INT", {"default": 24, "min": 1, "max": 120}),
             "style_prefix": ("STRING", {"multiline": True, "default": ""}),
             "style_suffix": ("STRING", {"multiline": True, "default": ""}),
+        }, "optional": {
+            "target_shots": ("INT", {"default": 0, "min": 0, "max": 512,
+                "tooltip": "0 = use bars_per_shot. >0 = make EXACTLY this many beat-aligned "
+                           "shots covering the whole track (count is tempo-independent and "
+                           "matches your shot blocks). Prompts cycle if fewer than target."}),
         }}
 
     RETURN_TYPES = (SHOTLIST_T, "STRING")
@@ -169,7 +214,8 @@ class SyntaxShotList:
     FUNCTION = "build"
     CATEGORY = "SyntaxNodes/MiniMaxH3/Timeline"
 
-    def build(self, timeline, script, bars_per_shot=2, fps=24, style_prefix="", style_suffix=""):
+    def build(self, timeline, script, bars_per_shot=2, fps=24, style_prefix="", style_suffix="",
+              target_shots=0):
         prompts, style, constraints = parse_script_full(script)
         if not prompts:
             raise ValueError("shot script has no prompts (every line empty or commented)")
@@ -177,8 +223,12 @@ class SyntaxShotList:
             style_prefix = style
         if constraints is not None:  # @constraints: likewise
             style_suffix = constraints
-        shots = build_shots(timeline["downbeats"], timeline["duration"], prompts,
-                            bars_per_shot, fps, style_prefix, style_suffix)
+        if target_shots > 0:        # exactly target_shots, tempo-independent
+            shots = build_shots_target(timeline, prompts, target_shots, fps,
+                                       style_prefix, style_suffix)
+        else:
+            shots = build_shots(timeline["downbeats"], timeline["duration"], prompts,
+                                bars_per_shot, fps, style_prefix, style_suffix)
         covered = shots[-1]["end"] if shots else 0.0
         lines = [f"{len(shots)} shots @ {timeline['bpm']:.1f} bpm, cover {covered:.2f}/{timeline['duration']:.2f}s"]
         for k, s in enumerate(shots):
