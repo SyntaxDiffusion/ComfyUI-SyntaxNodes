@@ -190,6 +190,18 @@ def test_blank_has_no_boxes_and_project_centres_aim():
     assert abs(x - 320) < 1e-3 and abs(y - 180) < 1e-3
 
 
+def test_layout_fits_portrait():
+    from tracking_hud.hud import layout, camera, project
+    S, ox, oy, view_h = layout(1080, 1920)
+    assert abs(S - 0.5625) < 1e-9 and ox == 0 and abs(oy - (1920 - 1080 * S) / 2) < 1e-9
+    assert abs(view_h - 1920 * 1920 / 1080) < 1e-6
+    p = _plan({"kind": "typing", "text": "portrait", "start": 0, "end": 0.5, "char_times": None})
+    cam = camera(p, 5)
+    x, y = project(cam, cam["aim"], 1080, 1920)
+    assert abs(x - 540) < 1e-3 and abs(y - 960) < 1e-3
+    assert layout(1920, 1080) == (1.0, 0.0, 0.0, 1080.0)
+
+
 def test_draw_layers_and_overlay():
     import torch
     from PIL import Image

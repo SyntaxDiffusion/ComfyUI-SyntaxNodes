@@ -73,7 +73,8 @@ def render(screen, mark, out_hw, device, *, aim, focus, zoom, rot, blur, palette
     H, W = out_hw
     src = torch.cat([screen, mark.unsqueeze(-1)], -1).to(device).permute(2, 0, 1).unsqueeze(0)
     aim_t = torch.tensor(aim, device=device)
-    cell = 3.0 * lh / 1080.0
+    cell = 3.0 * min(lh / 1080.0, lw / 1920.0)
+    ps = math.sqrt(W * H / (1920.0 * 1080.0))  # output pixel sizes are tuned for 1080p
     stops = _stops(palette, device)
     gen = torch.Generator(device=device).manual_seed(seed)
     rnd = lambda *s: torch.rand(*s, generator=gen, device=device)
@@ -84,10 +85,10 @@ def render(screen, mark, out_hw, device, *, aim, focus, zoom, rot, blur, palette
     # Tear: on a lock and right after a cut, a few rows slide sideways.
     shake = lock + cut
     if shake > 0:
-        band = (ys / 16.0 * 1080.0 / H).floor().long()
+        band = (ys / (16.0 * ps)).floor().long()
         nb = int(band.max()) + 1
         hit = (rnd(nb) >= 0.93 - 0.18 * shake).float()
-        off = (rnd(nb) - 0.5) * 220.0 * shake * H / 1080.0
+        off = (rnd(nb) - 0.5) * 220.0 * shake * ps
         px = px.clone()
         px[..., 0] += (hit * off)[band]
 
@@ -109,7 +110,7 @@ def render(screen, mark, out_hw, device, *, aim, focus, zoom, rot, blur, palette
     zf = 1.0 + float(eu[2]) * fl[0] + float(ev[2]) * fl[1]
     coc = (blur * 190.0 * (1.0 - zf / z).abs()).clamp(0, 46)
     log_per_px = lh / (zoom * H) * z
-    r_log = coc * log_per_px * (H / 1080.0)
+    r_log = coc * log_per_px * ps
 
     # Chromatic aberration grows toward the edges and on a lock.
     ca = s * (0.006 + 0.016 * lock + 0.008 * cut) * (lh / zoom)
@@ -145,7 +146,7 @@ def render(screen, mark, out_hw, device, *, aim, focus, zoom, rot, blur, palette
 
     # Bloom: a wide ring of taps lifts everything around bright pixels.
     if bloom > 0:
-        glow_r = 26.0 * log_per_px * (H / 1080.0) + r_log * 0.6
+        glow_r = 26.0 * log_per_px * ps + r_log * 0.6
         glow = torch.zeros(H, W, device=device)
         glow_c = torch.zeros(H, W, 3, device=device)
         glow_red = torch.zeros(H, W, device=device)
@@ -174,7 +175,7 @@ def render(screen, mark, out_hw, device, *, aim, focus, zoom, rot, blur, palette
     col = col * (1 + cut * 1.1) + cut * 0.06
     v = s * torch.tensor([0.85, 1.15], device=device)
     col = col * (1 - 0.42 * (v * v).sum(-1, keepdim=True))
-    col = col * (1 - (0.035 - 0.035 * torch.sin(ys * 0.9 * 1080.0 / H - time * 55.0))).unsqueeze(-1)
+    col = col * (1 - (0.035 - 0.035 * torch.sin(ys * 0.9 / ps - time * 55.0))).unsqueeze(-1)
     col = col + (rnd(H, W) - 0.5).unsqueeze(-1) * 0.06
     bg = _pal(torch.zeros(1, device=device), stops)[0] * palette_mix
     return (col * valid + bg * (1 - valid)).clamp(0, 1)

@@ -211,9 +211,16 @@ def _rotate(rot, v):
     return (cz * v[0] - sz * v[1], sz * v[0] + cz * v[1], v[2])
 
 
+def layout(W, H):
+    """Fit hud space inside a W x H frame: scale, x and y offset, and the hud height the camera sees at
+    zoom 1. That height grows for frames narrower than 16:9, so a zoom shows the same width of text."""
+    S = min(H / HH, W / HW)
+    return S, (W - HW * S) / 2, (H - HH * S) / 2, max(HH, HW * H / W)
+
+
 def project(cam, q, res_w, res_h):
     """hud-space point -> output pixel; the CPU copy of the lens camera. None behind the camera."""
-    k = FOCAL * HH / cam["zoom"]
+    k = FOCAL * layout(res_w, res_h)[3] / cam["zoom"]
     lx, ly = (q[0] - cam["aim"][0]) / k, (q[1] - cam["aim"][1]) / k
     eu, ev = _rotate(cam["rot"], (1, 0, 0)), _rotate(cam["rot"], (0, 1, 0))
     p = (eu[0] * lx + ev[0] * ly, eu[1] * lx + ev[1] * ly, 1 + eu[2] * lx + ev[2] * ly)
@@ -237,9 +244,8 @@ def draw_screen(p, f, frame_index, W, H):
     Returns (ink RGBA, hatch mask, lock mask, scale) as float arrays, or None for a blank shot."""
     if p.kind == "blank":
         return None
-    S = H / HH
-    ox = (W - HW * S) / 2
-    P = lambda x, y: (ox + x * S, y * S)
+    S, ox, oy, _ = layout(W, H)
+    P = lambda x, y: (ox + x * S, oy + y * S)
     ink = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     hatch = Image.new("L", (W, H), 0)
     lockm = Image.new("L", (W, H), 0)
@@ -312,7 +318,7 @@ def draw_overlay(img, p, f, cam, ink):
     W, H = img.size
     d = ImageDraw.Draw(img, "RGBA")
     red = (255, 59, 48)
-    sc = H / HH
+    sc = math.sqrt(W * H / (HW * HH))
     tr = track(p, f)
     proj = lambda q: project(cam, q, W, H)
     centers = [proj(_center(b)) for b in tr["boxes"]]

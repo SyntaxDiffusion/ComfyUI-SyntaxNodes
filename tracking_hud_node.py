@@ -12,12 +12,12 @@ import comfy.utils
 import folder_paths
 
 try:
-    from .tracking_hud.hud import plan_shot, camera, draw_screen, compose_screen, draw_overlay
+    from .tracking_hud.hud import plan_shot, camera, draw_screen, compose_screen, draw_overlay, layout
     from .tracking_hud.lens import render as lens_render, PALETTES
     from .tracking_hud.script import (text_shots, blank_shots, align_lyrics, lyric_shots, segments_to_lines,
                                       transcript_text, transcribe)
 except ImportError:  # direct import in unit tests
-    from tracking_hud.hud import plan_shot, camera, draw_screen, compose_screen, draw_overlay
+    from tracking_hud.hud import plan_shot, camera, draw_screen, compose_screen, draw_overlay, layout
     from tracking_hud.lens import render as lens_render, PALETTES
     from tracking_hud.script import (text_shots, blank_shots, align_lyrics, lyric_shots, segments_to_lines,
                                      transcript_text, transcribe)
@@ -107,9 +107,8 @@ class SyntaxTrackingHUD:
             frame_plan = [(plan, min(plan.type_end, plan.frames - 1))]
 
         mix = 1.0 if color_mode == "palette" else 0.0
-        S = H / 1080.0
-        ox = (W - 1920.0 * S) / 2
-        to_src = lambda q: (ox + q[0] * S, q[1] * S)
+        S, ox, oy, view_h = layout(W, H)
+        to_src = lambda q: (ox + q[0] * S, oy + q[1] * S)
         pbar = comfy.utils.ProgressBar(N)
         out = []
         for i in range(N):
@@ -119,7 +118,7 @@ class SyntaxTrackingHUD:
             pal = plan.palette if palette == "auto" else palette
             screen, mark = compose_screen(images[i], draw_screen(plan, f, i, W, H), screen_dim, device)
             frame = lens_render(screen, mark, (H, W), device, aim=to_src(cam["aim"]), focus=to_src(cam["focus"]),
-                                zoom=cam["zoom"], rot=cam["rot"], blur=cam["blur"] * focus_blur, palette=pal,
+                                zoom=cam["zoom"] * H / (S * view_h), rot=cam["rot"], blur=cam["blur"] * focus_blur, palette=pal,
                                 palette_mix=mix, led=led_grid, bloom=bloom, bloom_threshold=0.5 * (1 - mix),
                                 lock=lock_fx if cam["lock"] else 0.0, lock_red=lock_fx, cut=cam["cut"],
                                 seed=seed * 100003 + i, time=i / fps)
