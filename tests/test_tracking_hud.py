@@ -146,6 +146,64 @@ def test_lens_mark_stays_red_in_palette():
     assert float(c[0]) > float(c[1]) + 0.3
 
 
+def _plan(shot, first=0, frames=15, fps=30.0, **kw):
+    from tracking_hud.hud import plan_shot
+    args = dict(seed=0, text_size=1.0, camera_intensity=1.0, log_lines=[])
+    args.update(kw)
+    return plan_shot(2, shot, first, frames, fps, **args)
+
+
+def test_plan_text_typing_and_lock():
+    from tracking_hud.hud import track
+    p = _plan({"kind": "typing", "text": "reading 14 files", "start": 0, "end": 0.5, "char_times": None})
+    assert p.vis == sorted(p.vis) and p.vis[0] >= 1
+    assert p.vis[p.type_end] == len("reading 14 files")
+    locks = [f for f in range(p.frames) if track(p, f)["lock"]]
+    assert locks == [p.lock_at, p.lock_at + 1]
+    tr = track(p, p.lock_at)
+    assert tr["boxes"][-1]["locked"] and tr["focus"] == (tr["boxes"][-1]["x"] + tr["boxes"][-1]["w"] / 2,
+                                                          tr["boxes"][-1]["y"] + tr["boxes"][-1]["h"] / 2)
+
+
+def test_plan_lyric_follows_char_times():
+    text = "hi yo"
+    shot = {"kind": "typing", "text": text, "start": 1.0, "end": 2.0,
+            "char_times": [1.0, 1.1, 1.5, 1.5, 1.7]}
+    p = _plan(shot, first=10, frames=10, fps=10.0)
+    assert p.vis[:8] == [1, 2, 2, 2, 2, 4, 4, 5]
+    assert p.type_end == 7 and p.lock_at == 8
+
+
+def test_plan_long_line_shrinks():
+    p = _plan({"kind": "typing", "text": "x" * 50, "start": 0, "end": 1, "char_times": None})
+    assert 48 <= p.size and p.hero[0] >= 100 and p.hero[0] + 50 * p.size * 0.6 <= 1820 + 1e-6
+    p = _plan({"kind": "typing", "text": "x" * 200, "start": 0, "end": 1, "char_times": None})
+    assert p.size == 48
+
+
+def test_blank_has_no_boxes_and_project_centres_aim():
+    from tracking_hud.hud import track, camera, project
+    p = _plan({"kind": "blank", "text": "", "start": 0, "end": 0.5, "char_times": None})
+    assert track(p, 3)["boxes"] == []
+    cam = camera(p, 3)
+    x, y = project(cam, cam["aim"], 640, 360)
+    assert abs(x - 320) < 1e-3 and abs(y - 180) < 1e-3
+
+
+def test_draw_layers_and_overlay():
+    import torch
+    from PIL import Image
+    from tracking_hud.hud import track, camera, draw_screen, compose_screen, draw_overlay
+    p = _plan({"kind": "typing", "text": "lock on", "start": 0, "end": 0.5, "char_times": None})
+    layers = draw_screen(p, p.lock_at, p.lock_at, 160, 90)
+    screen, mark = compose_screen(torch.rand(90, 160, 3), layers, 0.6, "cpu")
+    assert screen.shape == (90, 160, 3) and mark.shape == (90, 160) and float(mark.max()) > 0
+    img = draw_overlay(Image.new("RGB", (160, 90)), p, p.lock_at, camera(p, p.lock_at), (255, 255, 255))
+    assert img.size == (160, 90)
+    blank = _plan({"kind": "blank", "text": "", "start": 0, "end": 0.5, "char_times": None})
+    assert draw_screen(blank, 0, 0, 160, 90) is None
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):
