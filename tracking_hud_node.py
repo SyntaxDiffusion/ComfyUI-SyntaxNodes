@@ -88,6 +88,7 @@ class SyntaxTrackingHUD:
                                    for w in s["words"]]} for s in segments]
             timed = align_lyrics(lines, [w for s in segments for w in s["words"]]) if lines else segments_to_lines(segments)
             shots = lyric_shots(timed, shot_seconds, duration)
+            lines = [l["text"] for l in timed]
         elif lines:
             shots = text_shots(lines, shot_seconds, duration)
         else:
