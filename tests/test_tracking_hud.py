@@ -110,6 +110,42 @@ def test_transcript_text():
     assert transcript_text(shots) == "[0.00-1.00] (cursor)\n[1.00-2.25] hey"
 
 
+def _lens(screen, mark=None, **kw):
+    import torch
+    from tracking_hud.lens import render
+    H, W = screen.shape[:2]
+    mark = torch.zeros(H, W) if mark is None else mark
+    args = dict(aim=(W / 2, H / 2), focus=(W / 2, H / 2), zoom=1.5, rot=(0.2, -0.3, 0.05), blur=1.0,
+                palette="thermal", palette_mix=0.0, led=1.0, bloom=1.0, bloom_threshold=0.5,
+                lock=0.0, lock_red=1.0, cut=0.0, seed=3, time=0.0)
+    args.update(kw)
+    return render(screen, mark, (H, W), "cpu", **args)
+
+
+def test_lens_shapes():
+    import torch
+    for h, w in ((61, 97), (97, 61)):
+        for mix in (0.0, 1.0):
+            out = _lens(torch.rand(h, w, 3), palette_mix=mix, lock=1.0, cut=1.0)
+            assert out.shape == (h, w, 3) and out.dtype == torch.float32
+            assert float(out.min()) >= 0.0 and float(out.max()) <= 1.0
+
+
+def test_lens_video_color_keeps_grey_neutral():
+    import torch
+    out = _lens(torch.full((64, 64, 3), 0.5), led=0.0, bloom=0.0, rot=(0.0, 0.0, 0.0), zoom=1.0)
+    c = out[32, 32]
+    assert abs(float(c[0] - c[1])) < 0.02 and abs(float(c[1] - c[2])) < 0.02
+
+
+def test_lens_mark_stays_red_in_palette():
+    import torch
+    out = _lens(torch.full((64, 64, 3), 0.5), torch.ones(64, 64), palette="phosphor", palette_mix=1.0,
+                led=0.0, bloom=0.0, rot=(0.0, 0.0, 0.0), zoom=1.0)
+    c = out[32, 32]
+    assert float(c[0]) > float(c[1]) + 0.3
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):
