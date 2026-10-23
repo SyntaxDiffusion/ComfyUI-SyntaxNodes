@@ -602,10 +602,22 @@ This is a 14B model with VACE blocks on top — the bf16 conversion is ~28 GB of
 
 ---
 
+## Tracking HUD (Syntax)
+
+`SyntaxTrackingHUD` films your footage on a virtual LED screen while a computer-vision style tracker locks onto text typed over it: tilted perspective, rack focus on the tracked word, LED grid, bloom, chromatic aberration, hatched tracker boxes, real `x: y:` pixel labels, and a red lock with a scanline tear when each line lands.
+
+* **Text**: one line per shot, `shot_seconds` long, looping to fill the video.
+* **Audio** (lyric mode): words type on screen as they are sung or spoken (faster-whisper, model downloaded to `models/whisper` on first use). Paste the lyrics into `text` to show them exactly while the audio sets the timing. The `transcript` output lists every shot with its timing.
+* **Nothing connected**: the filmed-screen look with camera cuts only.
+* `color_mode`: `video color` keeps the footage's colours; `palette` remaps through the original screen palettes (`auto` cycles them per shot).
+
+---
+
 ## Credits
 
 *   **[FizzNodes](https://github.com/FizzleDorf/ComfyUI_FizzNodes)** by FizzleDorf — the batch prompt scheduling in this pack (schedule parsing, prompt interpolation, and batch conditioning in `syntax_schedule/`) is ported from FizzNodes' BatchPromptSchedule, with added support for variable-length text encoders. These nodes in turn build on the [Deforum](https://github.com/deforum-art/sd-webui-deforum) A1111 extension.
 *   **[Comfyui-FeedbackSampler](https://github.com/pizurny/Comfyui-FeedbackSampler)** by Adam Pizurny — the original standalone FeedbackSampler that the Feedback Sampler (Prompt Scheduled) node is built from.
+*   **[ff-tracking](https://github.com/mrsarac/ff-tracking)** by Mustafa Saraç (MIT) — the Tracking HUD's lens shader, tracker, camera and screen pass are ported from it (`tracking_hud/LICENSE-ff-tracking`). Font: JetBrains Mono (SIL OFL 1.1).
 
 ---
 

@@ -9,3 +9,4 @@ pandas
 numexpr
 scikit-image
 safetensors
+faster-whisper

@@ -27,6 +27,7 @@ _NODE_SPECS = [
     ("cyberpunk_window_node", [("CyberpunkWindowNode", "CyberpunkWindowNode", "Cyberpunk Window Effect")]),
     ("cyberpunk_magnify_node", [("CyberpunkMagnifyNode", "CyberpunkMagnifyNode", "Cyberpunk Magnify Effect")]),
     ("rgb_streak_node", [("RGBStreakNode", "RGBStreakNode", "RGB Streak Effect")]),
+    ("tracking_hud_node", [("SyntaxTrackingHUD", "SyntaxTrackingHUD", "Tracking HUD (Syntax)")]),
     ("voxel_node", [("VoxelNode", "VoxelNode", "Voxel Block Effect")]),
     ("papercraftnode", [("PaperCraftNode", "PaperCraftNode", "Paper Craft Effect")]),
     ("frequency_beat_sync_advanced", [("FrequencyBeatSyncNode", "FrequencyBeatSyncNodeAdvanced", "Beat Sync (Advanced)")]),

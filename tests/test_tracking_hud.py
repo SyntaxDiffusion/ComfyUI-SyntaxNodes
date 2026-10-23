@@ -204,6 +204,33 @@ def test_draw_layers_and_overlay():
     assert draw_screen(blank, 0, 0, 160, 90) is None
 
 
+def _node_args(**kw):
+    args = dict(fps=24.0, color_mode="video color", palette="auto", text="", shot_seconds=0.1,
+                audio_offset_s=0.0, whisper_model="tiny", camera_intensity=1.0, screen_dim=0.6, text_size=1.0,
+                led_grid=1.0, bloom=1.0, focus_blur=1.0, lock_fx=1.0, seed=0)
+    args.update(kw)
+    return args
+
+
+def test_node_text_and_blank_modes():
+    import torch
+    from tracking_hud_node import SyntaxTrackingHUD
+    images = torch.rand(6, 36, 64, 3)
+    node = SyntaxTrackingHUD()
+    out, transcript = node.render(images, **_node_args(text="hello\nworld", color_mode="palette"))
+    assert out.shape == images.shape and out.dtype == torch.float32 and out.device.type == "cpu"
+    assert transcript.splitlines()[0].endswith("hello") and "world" in transcript
+    out, transcript = node.render(images, **_node_args())
+    assert out.shape == images.shape and "(blank)" in transcript
+
+
+def test_node_single_image():
+    import torch
+    from tracking_hud_node import SyntaxTrackingHUD
+    out, _ = SyntaxTrackingHUD().render(torch.rand(1, 48, 48, 3), **_node_args(text="still"))
+    assert out.shape == (1, 48, 48, 3)
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):
