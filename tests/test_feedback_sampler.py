@@ -147,7 +147,7 @@ def test_zoom_out_has_no_automatic_outpaint_path():
 
     assert "create_outpaint_mask" not in source
     assert "OUTPAINT_MIN_DENOISE" not in source
-    assert source.count("denoise=feedback_denoise") >= 2
+    assert source.count("denoise=feedback_sample_denoise") >= 2
 
 
 def test_unbatch_conditioning_preserves_and_slices_tensor_metadata():
@@ -173,6 +173,36 @@ def test_unbatch_conditioning_preserves_and_slices_tensor_metadata():
         assert torch.equal(metadata["attention_mask"], attention_mask[i:i + 1])
         assert metadata["shared"] is shared
         assert metadata["tag"] == "keep-me"
+
+
+def test_unbatch_conditioning_keeps_per_token_tags_whole():
+    # MiniMax H3 returns 1D per-token tags; three tokens across three frames
+    # must not be mistaken for a frame batch.
+    sampler = SyntaxFeedbackSampler()
+    tags = torch.ones(3, dtype=torch.long)
+    conditioning = [[torch.zeros(3, 3, 2), {"minimax_token_tags": tags}]]
+
+    frames = sampler.unbatch_conditioning(conditioning)
+
+    assert len(frames) == 3
+    for frame in frames:
+        assert frame[0][1]["minimax_token_tags"] is tags
+
+
+def test_blend_conditioning_drops_token_tags_that_no_longer_fit():
+    # Prompts of different token counts: the blend is padded to the longer
+    # one, so the shorter prompt's per-token tags would index past their end.
+    sampler = SyntaxFeedbackSampler()
+    current = [[torch.zeros(1, 3, 2), {"minimax_token_tags": torch.ones(3, dtype=torch.long)}]]
+    previous = [[torch.ones(1, 5, 2), {"minimax_token_tags": torch.ones(5, dtype=torch.long)}]]
+
+    blended = sampler.blend_conditioning(current, previous, 0.25)
+
+    assert blended[0][0].shape == (1, 5, 2)
+    assert "minimax_token_tags" not in blended[0][1]
+
+    same_length = sampler.blend_conditioning(previous, previous, 0.25)
+    assert same_length[0][1]["minimax_token_tags"].shape == (5,)
 
 
 def test_only_consolidated_general_feedback_sampler_is_registered():
@@ -277,6 +307,22 @@ def test_krea2_detection_is_narrow_and_does_not_change_other_models():
     assert SyntaxFeedbackSampler.is_krea2_pipeline(clip=krea_clip)
     assert not SyntaxFeedbackSampler.is_krea2_pipeline(clip=flux_clip)
     assert not SyntaxFeedbackSampler.is_krea2_pipeline()
+
+
+def test_distilled_grid_snaps_feedback_steps_and_denoise():
+    sampling = types.SimpleNamespace(grid=torch.zeros(7))
+    distilled = types.SimpleNamespace(get_model_object=lambda name: sampling)
+    plain = types.SimpleNamespace(get_model_object=lambda name: types.SimpleNamespace())
+    snap = SyntaxFeedbackSampler.snap_to_distilled_grid
+
+    for asked_steps, asked_denoise, want_steps in [(6, 0.5, 3), (4, 0.66, 4), (6, 0.67, 4), (6, 0.05, 1), (6, 1.0, 6)]:
+        steps, denoise = snap(distilled, asked_steps, asked_denoise)
+        assert steps == want_steps
+        # the sampler builds int(steps / denoise) sigmas and keeps the last `steps`
+        assert int(steps / denoise) == 6
+
+    assert snap(plain, 20, 0.4) == (20, 0.4)
+    assert snap(object(), 20, 0.4) == (20, 0.4)
 
 
 def test_krea_transition_average_is_limited_to_structural_steps():

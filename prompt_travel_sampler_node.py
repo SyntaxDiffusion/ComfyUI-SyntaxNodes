@@ -15,7 +15,7 @@ import comfy.sample
 import comfy.model_management
 import latent_preview
 
-from .syntax_schedule.ScheduleFuncs import pad_with_zeros
+from .syntax_schedule.ScheduleFuncs import drop_stale_token_metadata, pad_with_zeros
 
 
 def slerp(val: float, low: torch.Tensor, high: torch.Tensor) -> torch.Tensor:
@@ -103,6 +103,7 @@ def interpolate_cond(cond1: list, cond2: list, alpha: float) -> list:
                 else:
                     interp_meta['pooled_output'] = p1 if alpha < 0.5 else p2
 
+        interp_meta = drop_stale_token_metadata(interp_meta, interp_tensor.shape[1])
         result.append((interp_tensor, interp_meta))
 
     return result
@@ -261,22 +262,18 @@ Outputs latent batch ready for VAE decode → video."""
 
         print(f"[PromptTravel] {num_transitions} transitions × {frames_per_transition} frames = {total_frames} total frames")
 
-        # Create empty latent - derive channel count and downscale from the
-        # model/VAE instead of assuming SD1.5's 4ch //8 (Flux/Krea/SD3 use 16ch)
-        try:
-            latent_format = model.get_model_object("latent_format")
-        except Exception:
-            latent_format = model.model.latent_format
+        # Create empty latent - channel count, downscale and frame axis all come
+        # from the model's latent format (SD 4ch //8, Flux 16ch //8, MiniMax
+        # H3-Image 24ch //16 with a single-frame time axis).
+        latent_format = model.get_model_object("latent_format")
         latent_channels = latent_format.latent_channels
-
-        downscale = getattr(vae, "downscale_ratio", 8)
-        if not isinstance(downscale, int):
-            downscale = 8
+        downscale = latent_format.spacial_downscale_ratio
 
         latent_height = height // downscale
         latent_width = width // downscale
+        latent_shape = (1, latent_channels) + (1,) * (latent_format.latent_dimensions - 2) + (latent_height, latent_width)
         print(f"[PromptTravel] Latent format: {latent_channels}ch, {latent_width}x{latent_height} (downscale {downscale})")
-        base_latent = torch.zeros((1, latent_channels, latent_height, latent_width), device="cpu")
+        base_latent = torch.zeros(latent_shape, device="cpu")
 
         # Generate noise keyframes (one per prompt)
         noise_keyframes = []
@@ -284,7 +281,7 @@ Outputs latent batch ready for VAE decode → video."""
             kf_seed = seed + (i * 10000)
             generator = torch.manual_seed(kf_seed)
             noise = torch.randn(
-                (1, latent_channels, latent_height, latent_width),
+                latent_shape,
                 generator=generator,
                 device="cpu"
             )

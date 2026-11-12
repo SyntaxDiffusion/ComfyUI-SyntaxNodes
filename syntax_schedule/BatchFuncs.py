@@ -520,7 +520,7 @@ def BatchPoolAnimConditioning(cur_prompt_series, nxt_prompt_series, weight_serie
         print(f"[BatchPoolAnimConditioning] Concatenating {len(cond_out)} conditioning tensors (seq len {batch_max})")
         final_conditioning = torch.cat(cond_out, dim=0)
         print(f"[BatchPoolAnimConditioning] Final conditioning shape: {final_conditioning.shape}")
-        final_metadata = _batch_conditioning_metadata(metadata_out)
+        final_metadata = drop_stale_token_metadata(_batch_conditioning_metadata(metadata_out), batch_max)
         if "pooled_output" in final_metadata:
             print(f"[BatchPoolAnimConditioning] Final pooled output shape: {final_metadata['pooled_output'].shape}")
         if "attention_mask" in final_metadata:
