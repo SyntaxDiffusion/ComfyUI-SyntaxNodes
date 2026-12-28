@@ -662,12 +662,6 @@ For true per-frame video-to-video transfer, the simpler, model-agnostic route is
 
 ---
 
-## MiniMax H3 nodes
-
-MiniMax H3 Motion Context, MiniMax H3 Image Morph, and MiniMax H3 Context to Video with pinned frames or a previous clip patch ComfyUI's H3 layout, which changed in current ComfyUI versions (0.45 and later). There they stop with an error instead of rendering.
-
----
-
 ## Tracking HUD (Syntax)
 
 `SyntaxTrackingHUD` films your footage on a virtual LED screen while a computer-vision style tracker locks onto text typed over it: tilted perspective, rack focus on the tracked word, LED grid, bloom, chromatic aberration, hatched tracker boxes, real `x: y:` pixel labels, and a red lock with a scanline tear when each line lands.

@@ -61,24 +61,6 @@ _NODE_SPECS = [
         ("IDV2VStitchClips", "IDV2VStitchClips", "IDV2V Stitch Clips"),
         ("IDV2VSpliceFrame", "IDV2VSpliceFrame", "IDV2V Splice Frame (I2V Anchor)"),
     ]),
-    ("minimax_h3_audio_lock", [("SyntaxMiniMaxH3AudioLock", "SyntaxMiniMaxH3AudioLock", "MiniMax H3 Audio Lock (Syntax)")]),
-    ("minimax_h3_context", [("SyntaxMiniMaxH3ContextToVideo", "SyntaxMiniMaxH3ContextToVideo", "MiniMax H3 Context to Video (Syntax)")]),
-    ("minimax_h3_motion_context", [
-        ("SyntaxMiniMaxH3MotionContext", "SyntaxMiniMaxH3MotionContext", "MiniMax H3 Motion Context (Syntax)"),
-        ("SyntaxMiniMaxH3MotionTrim", "SyntaxMiniMaxH3MotionTrim", "MiniMax H3 Motion Trim (Syntax)"),
-        ("SyntaxMiniMaxH3SaveAVLatent", "SyntaxMiniMaxH3SaveAVLatent", "MiniMax H3 Save AV Latent (Syntax)"),
-        ("SyntaxMiniMaxH3LoadAVLatent", "SyntaxMiniMaxH3LoadAVLatent", "MiniMax H3 Load AV Latent (Syntax)"),
-    ]),
-    ("minimax_h3_image_morph", [("SyntaxMiniMaxH3ImageMorph", "SyntaxMiniMaxH3ImageMorph", "MiniMax H3 Image Morph (Syntax)")]),
-    ("minimax_h3_beat_timeline", [
-        ("SyntaxBeatAnalyzer", "SyntaxBeatAnalyzer", "Beat Analyzer (Syntax)"),
-        ("SyntaxShotList", "SyntaxShotList", "Shot List (Syntax)"),
-        ("SyntaxGetShot", "SyntaxGetShot", "Get Shot (Syntax)"),
-        ("SyntaxSaveShot", "SyntaxSaveShot", "Save Shot (Syntax)"),
-        ("SyntaxLoadPrevShot", "SyntaxLoadPrevShot", "Load Previous Shot (Syntax)"),
-        ("SyntaxTailFrames", "SyntaxTailFrames", "Tail Frames (Syntax)"),
-        ("SyntaxAssembleTimeline", "SyntaxAssembleTimeline", "Assemble Timeline (Syntax)"),
-    ]),
 ]
 
 for _module_name, _classes in _NODE_SPECS:
