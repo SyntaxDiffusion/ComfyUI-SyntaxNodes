@@ -49,6 +49,8 @@ This pack includes the following nodes:
 
 *   [Feedback Sampler (Prompt Scheduled)](#feedback-sampler-prompt-scheduled) — prompt-scheduled feedback animation with 4D & 5D latent support
 *   [Prompt Travel KSampler](#prompt-travel-ksampler)
+*   [Style Travel Sampler (Syntax)](#style-travel-sampler-syntax) — fixed-seed per-frame video style transfer with multi-style travel
+*   Conditioning Lerp (Syntax)
 *   SD-CN Feedback Animation / SD-CN Feedback Animation (Audio Reactive)
 
 **Utility & Synchronization:**
@@ -487,7 +489,7 @@ Built-in schedules use normal linear conditioning interpolation for existing ima
 
 During execution, the node uses one sequence-wide progress bar, keeps ComfyUI's live latent preview active during every diffusion pass, pushes a preview after each completed frame, and displays a rolling ETA after the first frame completes. These updates are display-only and do not alter sampler inputs or results.
 
-For a clean starting point, use `zoom_value=0.005`, `feedback_denoise=0.3`, `seed_variation=fixed`, `color_coherence=None`, `noise_amount=0`, `sharpen_amount=0`, and `contrast_boost=1.0`. Enable pixel-space enhancements only when they solve a visible problem, since every VAE round trip can accumulate softness or noise over a long sequence.
+The defaults are set for Ideogram 4.6. For SD-style models pick a scheduler such as `simple`, raise `steps` and `cfg` to what the model needs, and start from `zoom_value=0.005`, `feedback_denoise=0.3`, `seed_variation=fixed`, `color_coherence=None`, `noise_amount=0`, `sharpen_amount=0`, and `contrast_boost=1.0`. Enable pixel-space enhancements only when they solve a visible problem, since every VAE round trip can accumulate softness or noise over a long sequence.
 
 ---
 
@@ -512,10 +514,176 @@ a beautiful sunrise over mountains | a bright noon sky | a golden sunset | a sta
 
 ---
 
+### Ideogram 4 and 4.6
+
+The Feedback Sampler, Prompt Travel KSampler and both SD-CN Feedback Animation nodes run Ideogram 4 / 4.6 through ComfyUI's native support.
+
+*   Load the model with **Load Diffusion Model**, the Qwen3-VL-8B text encoder with **Load CLIP** (type `ideogram4`), and `flux2-vae` with **Load VAE**.
+*   The node defaults are set for Ideogram 4.6: `scheduler` `ideogram4`, `sampler_name` `euler`, `cfg` 1.0 and `steps` 7. `feedback_denoise` and `processing_strength` are 0.58, which morphs clearly while holding the layout.
+*   The Feedback Sampler's `seed_variation` is `increment`. A fixed seed burns in within a few frames.
+*   The `ideogram4` scheduler only accepts Ideogram models. For any other model pick another one, such as `simple`. Saved workflows keep their own settings.
+*   The generic schedulers also run on Ideogram, but give flat, muddy pictures.
+*   Prompts can be plain text or Ideogram's JSON captions. Escape the quotes of a JSON caption inside a keyed prompt schedule.
+
+---
+
+## ID-V2V (Identity-Preserving Video-to-Video)
+
+A native ComfyUI port of **ID-V2V** by Eyeline Labs / Netflix (SIGGRAPH Asia 2026): identity-preserving video **restylization** and **relighting**. You stylize (or relight) a single frame with any image model you like, and ID-V2V propagates that exact look across the whole video while keeping the subject's identity and motion locked to the source. Under the hood it is a fused Wan2.1 **I2V-14B + VACE-14B** fine-tune: the stylized first frame drives the I2V branch (with SVI anti-drift reference padding), while a foreground-on-gray condition video drives the VACE branch.
+
+All ID-V2V nodes live under **SyntaxNodes/IDV2V**. An example workflow ships in `example_workflows/idv2v_restylization.json`.
+
+### Model download and conversion
+
+1. Download the research checkpoint (~72 GB):
+
+   ```
+   hf download Eyeline-Labs/ID-V2V idv2v.pth
+   ```
+
+2. Convert it once into a ComfyUI-loadable safetensors file (run from this pack's folder, i.e. `custom_nodes/ComfyUI-SyntaxNodes`):
+
+   ```
+   python -m idv2v.convert --input idv2v.pth --output-dir <ComfyUI>/models/diffusion_models --dtype bf16
+   ```
+
+   Add `--fp8` to also cast the transformer block linears to float8_e4m3fn for a much smaller file (see VRAM notes below). The output is `models/diffusion_models/idv2v_fused.safetensors`; conversion prints an `in_dim` sanity check and needs roughly as much free RAM as the output file size (~28 GB for bf16).
+
+3. Load it with the **native "Load Diffusion Model" (UNETLoader) node** — no custom loader needed. Importing this pack registers the ID-V2V model config into ComfyUI's model-detection list, so the fused file is recognized automatically (stock Wan/VACE checkpoints are unaffected).
+
+### Required auxiliary models (standard Wan2.1 files)
+
+If you already run Wan2.1 in ComfyUI you have all of these:
+
+| Model | Folder | Typical file |
+| --- | --- | --- |
+| umt5-xxl text encoder | `models/text_encoders/` | `umt5_xxl_fp8_e4m3fn_scaled.safetensors` (CLIPLoader, type `wan`) |
+| Wan2.1 VAE | `models/vae/` | `wan_2.1_vae.safetensors` |
+| CLIP vision (open-clip-xlm-roberta) | `models/clip_vision/` | `clip_vision_h.safetensors` |
+
+### Restylization workflow
+
+1. Pick the first frame of your video and stylize it with any image workflow (Flux, SDXL img2img, Qwen edit — anything).
+2. Get a per-frame person mask from your favorite segmentation pack (SAM2/SAM3, Segment Anything, etc.). A single mask broadcasts to all frames if the subject barely moves.
+3. Source frames + mask → **IDV2V Foreground on Gray** — replicates the paper's preprocessing exactly: foreground pixels kept, background flat gray 127, hard binary mask. Optional `fill_holes` / `close_kernel=10` / `bridge_kernel=15` replicate the paper's mask cleanup for raw/noisy masks.
+4. Wire **IDV2V To Video (Wan I2V+VACE)**: positive + negative conditioning, Wan VAE, `stylized_first_frame`, the gray-background frames as `control_video`, and (recommended) the CLIP Vision encode of the stylized frame into `clip_vision_output`.
+5. Its `positive` / `negative` / `latent` outputs go straight into a **KSampler**, then **VAE Decode** and your video-save node of choice (VHS Video Combine or Save Animated WEBP).
+
+### Relighting workflow
+
+Same graph, but skip the masking: feed the **raw source video** directly as `control_video` (no `IDV2V Foreground on Gray`), and use a relit first frame as `stylized_first_frame`. The model transfers the new lighting while the full-frame control video pins the content.
+
+### Keyframe pinning
+
+To pin the look at specific points mid-video, connect `keyframe_images` (an IMAGE batch of stylized frames) and set `keyframe_indices` to matching comma-separated frame indices, e.g. `20,40,60` (each index must be >= 1 — frame 0 is already anchored by the I2V branch). Each keyframe replaces the control-video frame at its index and its VACE mask is forced black (= keep verbatim).
+
+### Long videos (more than 81 frames)
+
+ID-V2V generates 81-frame clips with a 1-frame overlap stride (last clip anchored to the video end; e.g. 222 frames → clips (0,81), (80,161), (141,222)). The chain:
+
+1. **IDV2V Clip Schedule** (`total_frames`, `frames_per_clip=81`) → `schedule_json` + `num_clips`.
+2. Per clip *i*: **IDV2V Clip Slice** (`schedule_json`, `clip_index=i`) cuts the condition frames (and masks) for that window.
+3. Sample the clip with **IDV2V To Video** + KSampler as above. For clip *i* > 0:
+   * `stylized_first_frame` = **IDV2V Splice Frame (I2V Anchor)** applied to the *previous generated clip* with `next_clip_index=i` (the frame where the next window starts);
+   * `svi_ref_frame` = the **original** stylized first frame (keeps the SVI anti-drift reference constant across clips).
+4. Chain **IDV2V Stitch Clips** to reassemble, feeding each Clip Slice's `overlap_with_prev` as `overlap` (the later clip's frames win in the overlap).
+
+### Recommended settings (paper defaults)
+
+* **ModelSamplingSD3** shift **5.0** (also the registered default for the fused model, so the node is optional).
+* KSampler: **cfg 5.0**, **30 steps**, `euler` / `simple`.
+* `length` **81** (must be 4k+1), 832x480 or other Wan2.1 resolutions.
+* `ref_pad_mode` **svi_full** (SVI anti-drift padding on).
+* Negative prompt: the standard Wan2.1 Chinese quality prompt:
+
+  ```
+  色调艳丽，过曝，静态，细节模糊不清，字幕，风格，作品，画作，画面，静止，整体发灰，最差质量，低质量，JPEG压缩残留，丑陋的，残缺的，多余的手指，画得不好的手部，画得不好的脸部，畸形的，毁容的，形态畸形的肢体，手指融合，静止不动的画面，杂乱的背景，三条腿，背景人很多，倒着走
+  ```
+
+### VRAM notes
+
+This is a 14B model with VACE blocks on top — the bf16 conversion is ~28 GB of weights. Options, roughly in order of preference:
+
+* Convert with `--fp8`: transformer block linears stored as float8_e4m3fn (~half the size); load with UNETLoader `weight_dtype` left on `default`.
+* ComfyUI's native offloading handles the rest automatically; add `--lowvram` / `--novram` launch flags if you still run out.
+* 24 GB cards are workable with fp8 + offloading at 832x480x81; smaller cards should reduce resolution/length.
+
+### Caveats
+
+* This is a **research port**. Running VACE conditioning on an I2V-mode Wan model is a custom runtime extension that stock ComfyUI does not do — the model class and forward pass are extended by this pack at load time.
+* The conditioning math (I2V mask packing, SVI padding, VACE 96-channel context, clip scheduling) is validated by unit tests against the paper repo's math, but outputs are **not guaranteed bit-exact** with the reference DiffSynth implementation.
+* The fp8 conversion stores raw float8 weights without per-tensor scales (same convention as other community Wan fp8 files); expect a small quality delta versus bf16.
+* End-to-end behavior against the full 72 GB checkpoint depends on your conversion run — the converter prints sanity checks; please open an issue with the log if detection or loading misbehaves.
+
+---
+
+## Style Travel Sampler (Syntax)
+
+`SyntaxStyleTravelSampler` — a ComfyUI port of the flux2-klein video style-transfer loop: it samples **every latent in a batch as its own frame with the SAME fixed seed** (temporal consistency for video), while the positive conditioning "travels" through up to 5 styles. Styles hold between user-set transition frames; over a `transition_width` window centered on each transition, the conditioning tensor and `pooled_output` are linearly interpolated (LERP) between the two styles (if the two `pooled_output` shapes differ — mixed encoder types — the pooled tensor switches from A to B at the window midpoint instead of blending). Other conditioning dict entries (`reference_latents`, `guidance`, masks, ...) are carried unchanged from the nearer endpoint, so edit-model conditioning never breaks mid-blend.
+
+### Inputs
+
+| Input | Type | Notes |
+|---|---|---|
+| `model` | MODEL | Any diffusion model (flux2/klein, Flux, SDXL, ...) |
+| `positive` | CONDITIONING | Style A — held until the first transition |
+| `negative` | CONDITIONING | Skipped automatically at cfg 1.0 (distilled models) |
+| `latent_frames` | LATENT | Batch of per-frame latents; batch size = frame count |
+| `seed` | INT | Used for EVERY frame — fixed-noise temporal consistency |
+| `steps` | INT | Default 4 (klein is 4-step distilled) |
+| `cfg` | FLOAT | Default 1.0 |
+| `sampler_name` / `scheduler` | combo | `euler` + your preferred scheduler |
+| `denoise` | FLOAT | < 1.0 for img2img-style transfer over encoded frames |
+| `transitions` | STRING | e.g. `140,213,309,382` — frame indices where transitions are centered; needs one fewer than the number of connected styles |
+| `transition_width` | INT | Frames each transition lerps over (default 12) |
+| `positive_2` .. `positive_5` | CONDITIONING (optional) | Additional styles for the travel |
+
+With only `positive` connected the node is a plain per-frame batch sampler (transitions ignored). Output is one LATENT batch with the same frame count.
+
+### Wiring flux2/klein image editing
+
+Klein consumes reference images via `reference_latents` **inside the conditioning** (core `ReferenceLatent` / "Set Reference Latent" node). This node passes those through untouched — but note that conditioning-embedded reference latents are per-*style*, not per-*frame*: whatever reference you attach applies to **all** frames sampled with that conditioning (fine for a single style-reference image acting as a palette anchor, exactly like the `--style-image` mode of the original script).
+
+For true per-frame video-to-video transfer, the simpler, model-agnostic route is:
+
+1. Load video frames → `VAEEncode` (batch) → `latent_frames`.
+2. Set `denoise` below 1.0 (e.g. 0.5–0.75) so each frame is an img2img pass over the source frame.
+3. Style prompts go into `positive` .. `positive_5` (klein: encode with the klein text encoder; optionally attach one shared style-reference image to every style conditioning with `ReferenceLatent`).
+4. Typical klein-distilled settings: `steps=4`, `cfg=1.0`, `euler`.
+5. Output latent batch → `VAEDecode` → video combine at source fps.
+
+### Example
+
+5 styles connected (`positive` .. `positive_5`), `transitions = "140,213,309,382"`, `transition_width = 12`: frames 0–133 render style A; frames 134–145 blend A→B; style B holds until frame 206; and so on, ending on style E. Same seed everywhere keeps flicker down.
+
+### Conditioning Lerp (Syntax)
+
+`SyntaxConditioningLerp` — the same tensor/pooled LERP as a standalone utility: `conditioning_a`, `conditioning_b`, `alpha` (0–1) → CONDITIONING. Useful for previewing an in-between style as a still image before committing to a full travel render.
+
+---
+
+## MiniMax H3 nodes
+
+MiniMax H3 Motion Context, MiniMax H3 Image Morph, and MiniMax H3 Context to Video with pinned frames or a previous clip patch ComfyUI's H3 layout, which changed in current ComfyUI versions (0.45 and later). There they stop with an error instead of rendering.
+
+---
+
+## Tracking HUD (Syntax)
+
+`SyntaxTrackingHUD` films your footage on a virtual LED screen while a computer-vision style tracker locks onto text typed over it: tilted perspective, rack focus on the tracked word, LED grid, bloom, chromatic aberration, hatched tracker boxes, real `x: y:` pixel labels, and a red lock with a scanline tear when each line lands.
+
+* **Text**: one line per shot, `shot_seconds` long, looping to fill the video.
+* **Audio** (lyric mode): words type on screen as they are sung or spoken (faster-whisper, model downloaded to `models/whisper` on first use). Paste the lyrics into `text` to show them exactly while the audio sets the timing. The `transcript` output lists every shot with its timing.
+* **Nothing connected**: the filmed-screen look with camera cuts only.
+* `color_mode`: `video color` keeps the footage's colours; `palette` remaps through the original screen palettes (`auto` cycles them per shot).
+
+---
+
 ## Credits
 
 *   **[FizzNodes](https://github.com/FizzleDorf/ComfyUI_FizzNodes)** by FizzleDorf — the batch prompt scheduling in this pack (schedule parsing, prompt interpolation, and batch conditioning in `syntax_schedule/`) is ported from FizzNodes' BatchPromptSchedule, with added support for variable-length text encoders. These nodes in turn build on the [Deforum](https://github.com/deforum-art/sd-webui-deforum) A1111 extension.
 *   **[Comfyui-FeedbackSampler](https://github.com/pizurny/Comfyui-FeedbackSampler)** by Adam Pizurny — the original standalone FeedbackSampler that the Feedback Sampler (Prompt Scheduled) node is built from.
+*   **[ff-tracking](https://github.com/mrsarac/ff-tracking)** by Mustafa Saraç (MIT) — the Tracking HUD's lens shader, tracker, camera and screen pass are ported from it (`tracking_hud/LICENSE-ff-tracking`). Font: JetBrains Mono (SIL OFL 1.1).
 
 ---
 

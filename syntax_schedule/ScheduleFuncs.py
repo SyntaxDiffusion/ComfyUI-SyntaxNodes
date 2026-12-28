@@ -175,6 +175,17 @@ def pad_with_zeros(tensor, target_length):
 
     return tensor, target_length
 
+
+def drop_stale_token_metadata(metadata, token_count):
+    # 1D tensors are per-token data (MiniMax H3 token tags). Once a sequence is
+    # padded or blended to another length they index past its end; without
+    # them the model tags every prompt token as text, which is what they said.
+    return {
+        key: value for key, value in metadata.items()
+        if not (torch.is_tensor(value) and value.ndim == 1 and value.shape[0] != token_count)
+    }
+
+
 def process_input_text(text: str) -> dict:
     """Return a Fizz prompt map from either plain text or schedule syntax.
 

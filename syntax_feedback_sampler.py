@@ -7,8 +7,9 @@ import numpy as np
 import gc
 import copy
 
+from .ideogram_support import SCHEDULER_INPUT, repack_latent, schedule_kwargs, unpack_latent
 from .syntax_schedule import schedule_conditioning
-from .syntax_schedule.ScheduleFuncs import pad_with_zeros
+from .syntax_schedule.ScheduleFuncs import drop_stale_token_metadata, pad_with_zeros
 from .syntax_feedback_progress import SyntaxFeedbackProgress
 
 # Try to import scipy for sharpening and noise
@@ -42,18 +43,18 @@ class SyntaxFeedbackSampler:
                 # === Standard KSampler Parameters ===
                 "model": ("MODEL",),
                 "seed": ("INT", {"default": 42, "min": 0, "max": 0xffffffffffffffff}),
-                "steps": ("INT", {"default": 20, "min": 1, "max": 10000}),
-                "cfg": ("FLOAT", {"default": 8.0, "min": 0.0, "max": 100.0, "step": 0.1}),
-                "sampler_name": (comfy.samplers.KSampler.SAMPLERS,),
-                "scheduler": (comfy.samplers.KSampler.SCHEDULERS,),
+                "steps": ("INT", {"default": 7, "min": 1, "max": 10000}),
+                "cfg": ("FLOAT", {"default": 1.0, "min": 0.0, "max": 100.0, "step": 0.1}),
+                "sampler_name": (comfy.samplers.KSampler.SAMPLERS, {"default": "euler"}),
+                "scheduler": SCHEDULER_INPUT,
                 "latent_image": ("LATENT",),
                 "denoise": ("FLOAT", {"default": 1.0, "min": 0.0, "max": 1.0, "step": 0.01}),
                 
                 # === Animation Parameters ===
                 "zoom_value": ("FLOAT", {"default": 0.005, "min": -0.5, "max": 0.5, "step": 0.0001, "round": 0.0001}),
                 "iterations": ("INT", {"default": 10, "min": 1, "max": 1000000}),
-                "feedback_denoise": ("FLOAT", {"default": 0.3, "min": 0.0, "max": 1.0, "step": 0.01}),
-                "seed_variation": (["fixed", "increment", "random"], {"default": "fixed"}),
+                "feedback_denoise": ("FLOAT", {"default": 0.58, "min": 0.0, "max": 1.0, "step": 0.01}),
+                "seed_variation": (["fixed", "increment", "random"], {"default": "increment"}),
 
                 # === Deforum Travel Parameters (2D) ===
                 "angle": ("FLOAT", {"default": 0.0, "min": -360.0, "max": 360.0, "step": 0.01}),
@@ -171,9 +172,10 @@ class SyntaxFeedbackSampler:
         batch_inds = latent.get("batch_index")
         noise = comfy.sample.prepare_noise(latent_image, seed, batch_inds)
         samples = comfy.sample.sample(
-            model, noise, steps, cfg, sampler_name, scheduler,
-            positive, negative, latent_image,
+            model, noise, steps, cfg, sampler_name,
+            positive=positive, negative=negative, latent_image=latent_image,
             denoise=denoise,
+            **schedule_kwargs(model, scheduler, latent_image, steps, denoise),
             disable_noise=False,
             start_step=None,
             last_step=None,
@@ -213,6 +215,25 @@ class SyntaxFeedbackSampler:
             if "krea2" in identity:
                 return True
         return False
+
+    @staticmethod
+    def snap_to_distilled_grid(model, steps, denoise):
+        """Put feedback frames on a distilled model's sigma grid.
+
+        MiniMax H3-Image has one output head per interval of a fixed sigma grid.
+        A feedback frame has to start on a grid point and take one step per
+        interval; steps/denoise pairs that land between points drift or burn in.
+        Returns the (steps, denoise) to sample feedback frames with.
+        """
+        get_model_object = getattr(model, "get_model_object", None)
+        grid = getattr(get_model_object("model_sampling"), "grid", None) if get_model_object else None
+        if grid is None:
+            return steps, denoise
+        intervals = grid.shape[0] - 1
+        snapped_steps = min(intervals, max(1, round(denoise * intervals)))
+        # The sampler truncates steps / denoise; stay a hair under the exact
+        # fraction so float error cannot drop it to intervals - 1.
+        return snapped_steps, snapped_steps / intervals - 1e-6
 
     @staticmethod
     def krea_transition_timestep_split(denoise, structural_fraction=0.25):
@@ -896,7 +917,7 @@ class SyntaxFeedbackSampler:
         blended_tensor = tensor_curr * (1.0 - strength) + tensor_prev * strength
 
         # Create blended metadata
-        blended_meta = meta_curr.copy()
+        blended_meta = drop_stale_token_metadata(meta_curr, blended_tensor.shape[1])
 
         # Interpolate pooled_output if both exist and are shape-compatible;
         # on mismatch keep the current frame's pooled output rather than raise.
@@ -978,6 +999,8 @@ class SyntaxFeedbackSampler:
         if zoom_factor == 0:
             return latent, None
 
+        latent, packed = unpack_latent(latent)
+
         # Calculate scale factor (1 + zoom means zoom in, 1 - zoom means zoom out)
         scale = 1.0 + zoom_factor
 
@@ -1034,7 +1057,7 @@ class SyntaxFeedbackSampler:
             # Transpose to original format: [batch, channels, depth, height, width]
             zoomed = zoomed.permute(0, 2, 1, 3, 4)
 
-        return zoomed, None
+        return repack_latent(zoomed, packed), None
 
     def apply_deforum_transform(self, latent, angle=0.0, translation_x=0.0, translation_y=0.0,
                                 translation_z=0.0, rotation_3d_x=0.0, rotation_3d_y=0.0, rotation_3d_z=0.0):
@@ -1052,6 +1075,8 @@ class SyntaxFeedbackSampler:
             rotation_3d_y: Yaw rotation in degrees (pan left/right)
             rotation_3d_z: Roll rotation in degrees (roll clockwise/counter)
         """
+        latent, packed = unpack_latent(latent)
+
         # Handle both 4D and 5D latent formats
         is_5d = len(latent.shape) == 5
         if is_5d:
@@ -1146,7 +1171,7 @@ class SyntaxFeedbackSampler:
             latent = latent.reshape(batch, depth, channels, height, width)
             latent = latent.permute(0, 2, 1, 3, 4)
 
-        return latent
+        return repack_latent(latent, packed)
 
     def unbatch_conditioning(self, conditioning):
         """Split CONDITIONING tensors by batch while preserving all metadata."""
@@ -1183,9 +1208,12 @@ class SyntaxFeedbackSampler:
                 frame_tensor = cond_tensor[i:i + 1] if tensor_is_batched else cond_tensor
                 frame_metadata = {}
                 for key, value in metadata.items():
+                    # 1D tensors are per-token data (MiniMax H3 token tags),
+                    # never a frame batch, even when their length happens to
+                    # equal the frame count.
                     value_is_batched = (
                         hasattr(value, "shape")
-                        and len(value.shape) > 0
+                        and len(value.shape) > 1
                         and value.shape[0] == batch_size
                     )
                     frame_metadata[key] = value[i:i + 1] if value_is_batched else value
@@ -1268,6 +1296,13 @@ class SyntaxFeedbackSampler:
             print(f"[Lumina Mode] Presets: temporal_smoothing=0.2, cond_blend=0.25, color_strength=0.7")
         else:
             print(f"\n=== SyntaxFeedbackSampler with Prompt & Motion Scheduling ===")
+
+        feedback_steps, feedback_sample_denoise = self.snap_to_distilled_grid(model, steps, feedback_denoise)
+        if feedback_steps != steps or abs(feedback_sample_denoise - feedback_denoise) > 1e-3:
+            print(
+                f"[Distilled grid] feedback frames use {feedback_steps} steps at denoise "
+                f"{feedback_sample_denoise:.3f} (asked for {steps} / {feedback_denoise:.3f})"
+            )
 
         if krea2_mode and cond_blend_strength > 0:
             print(
@@ -1578,9 +1613,9 @@ class SyntaxFeedbackSampler:
                 if will_diffuse:
                     # Sample this cadence keyframe.
                     result = self.sample_with_callback(
-                        model, frame_seed, steps, cfg, sampler_name, scheduler,
+                        model, frame_seed, feedback_steps, cfg, sampler_name, scheduler,
                         frame_positive, frame_negative, latent_format,
-                        denoise=feedback_denoise,
+                        denoise=feedback_sample_denoise,
                         callback=progress.sampling_callback(i),
                     )
                     current_latent = result["samples"]
@@ -1799,9 +1834,9 @@ class SyntaxFeedbackSampler:
             if will_diffuse:
                 # Sample this cadence keyframe with per-frame conditioning.
                 result = self.sample_with_callback(
-                    model, iteration_seed, steps, cfg, sampler_name, scheduler,
+                    model, iteration_seed, feedback_steps, cfg, sampler_name, scheduler,
                     frame_positive, frame_negative, latent_format,
-                    denoise=feedback_denoise,
+                    denoise=feedback_sample_denoise,
                     callback=progress.sampling_callback(i),
                 )
                 current_latent = result["samples"]

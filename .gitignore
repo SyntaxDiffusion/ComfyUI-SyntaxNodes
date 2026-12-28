@@ -16,6 +16,9 @@ venv/
 # Stray PowerShell module cache
 Microsoft/
 
+# Private, personal-use-only local extensions (never commit)
+_private/
+
 # Local development artifacts
 HANDOFF.md
 test_envelope_analysis.py

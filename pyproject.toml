@@ -1,18 +1,24 @@
 [project]
 name = "syntax-nodes"
 description = "A collection of ComfyUI image-processing, sampling, and animation nodes"
-version = "1.2.0"
+version = "1.4.0"
 dependencies = [
     "Pillow",
     "opencv-python",
     "numpy",
     "torch",
+    "torchaudio",
     "librosa",
     "scipy",
     "mediapipe",
     "pandas",
     "numexpr",
-    "scikit-image"
+    "scikit-image",
+    "safetensors",
+    "imageio",
+    "imageio-ffmpeg",
+    "open-clip-torch",
+    "transformers"
 ]
 
 [project.urls]

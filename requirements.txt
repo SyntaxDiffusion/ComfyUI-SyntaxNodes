@@ -2,9 +2,16 @@ Pillow
 opencv-python
 numpy
 torch
+torchaudio
 librosa
 scipy
 mediapipe
 pandas
 numexpr
 scikit-image
+safetensors
+imageio
+imageio-ffmpeg
+open-clip-torch
+transformers
+faster-whisper
