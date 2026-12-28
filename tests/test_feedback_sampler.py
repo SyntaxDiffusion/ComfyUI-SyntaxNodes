@@ -325,6 +325,64 @@ def test_distilled_grid_snaps_feedback_steps_and_denoise():
     assert snap(object(), 20, 0.4) == (20, 0.4)
 
 
+def test_packed_latents_zoom_like_their_unpacked_layout():
+    sampler = SyntaxFeedbackSampler()
+    layout = torch.rand(1, 32, 32, 24)
+    packed = torch.nn.functional.pixel_unshuffle(layout, 2)
+    assert packed.shape == (1, 128, 16, 12)
+
+    zoomed, _ = sampler.zoom_latent(packed, 0.1)
+    expected, _ = sampler.zoom_latent(layout, 0.1)
+    assert torch.allclose(torch.nn.functional.pixel_shuffle(zoomed, 2), expected)
+
+    turned = sampler.apply_deforum_transform(packed, angle=5.0, translation_x=2.0)
+    expected = sampler.apply_deforum_transform(layout, angle=5.0, translation_x=2.0)
+    assert torch.allclose(torch.nn.functional.pixel_shuffle(turned, 2), expected)
+
+
+def test_ideogram_schedule_picks_settings_and_keeps_the_last_steps():
+    calls = []
+
+    def ideogram4_sigmas(steps, width, height, mu, std, alpha):
+        calls.append((steps, width, height, mu, std, alpha))
+        return torch.linspace(1.0, 0.0, steps + 1)
+
+    fake = types.ModuleType("comfy_extras.nodes_ideogram4")
+    fake.ideogram4_sigmas = ideogram4_sigmas
+    saved = {name: sys.modules.get(name) for name in ("comfy_extras", fake.__name__)}
+    sys.modules["comfy_extras"] = types.ModuleType("comfy_extras")
+    sys.modules[fake.__name__] = fake
+    try:
+        def model(**config):
+            return types.SimpleNamespace(
+                model=types.SimpleNamespace(model_config=types.SimpleNamespace(unet_config=config)),
+                get_model_object=lambda name: types.SimpleNamespace(spacial_downscale_ratio=16))
+
+        schedule = SAMPLER_MODULE.schedule_kwargs
+        latent = torch.zeros(1, 128, 64, 36)
+        assert schedule(model(), "normal", latent, 12, 1.0) == {"scheduler": "normal"}
+
+        assert "sigmas" not in schedule(model(image_model="ideogram4"), "ideogram4", latent, 12, 0.0)
+
+        result = schedule(model(image_model="ideogram4", ref_in_channels=512), "ideogram4", latent, 7, 0.58)
+        assert len(result["sigmas"]) == 8 and result["sigmas"][-1] == 0
+        schedule(model(image_model="ideogram4"), "ideogram4", latent, 20, 1.0)
+        assert calls == [(12, 576, 1024, 1.25, 2.25, 0.25), (20, 576, 1024, 0.0, 1.75, 0.5)]
+
+        try:
+            schedule(model(image_model="flux2"), "ideogram4", latent, 12, 1.0)
+        except ValueError as error:
+            assert "Ideogram" in str(error)
+        else:
+            raise AssertionError("other models must be refused")
+    finally:
+        for name, module in saved.items():
+            if module is None:
+                del sys.modules[name]
+            else:
+                sys.modules[name] = module
+
+
 def test_krea_transition_average_is_limited_to_structural_steps():
     split = SyntaxFeedbackSampler.krea_transition_timestep_split(0.3)
 

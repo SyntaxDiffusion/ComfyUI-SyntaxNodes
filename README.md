@@ -512,6 +512,19 @@ a beautiful sunrise over mountains | a bright noon sky | a golden sunset | a sta
 
 ---
 
+### Ideogram 4 and 4.6
+
+The Feedback Sampler, Prompt Travel KSampler and both SD-CN Feedback Animation nodes run Ideogram 4 / 4.6 through ComfyUI's native support.
+
+*   Load the model with **Load Diffusion Model**, the Qwen3-VL-8B text encoder with **Load CLIP** (type `ideogram4`), and `flux2-vae` with **Load VAE**.
+*   Set `scheduler` to `ideogram4`. The generic schedulers run, but give flat, muddy pictures.
+*   For 4.6 use `steps` 12, `cfg` 1.0, `sampler_name` `euler`.
+*   For feedback animation on 4.6, `feedback_denoise` 0.58 morphs clearly while holding the layout. In the SD-CN nodes use `steps` 7 and `processing_strength` 0.58.
+*   In the Feedback Sampler set `seed_variation` to `increment`.
+*   Prompts can be plain text or Ideogram's JSON captions. Escape the quotes of a JSON caption inside a keyed prompt schedule.
+
+---
+
 ## ID-V2V (Identity-Preserving Video-to-Video)
 
 A native ComfyUI port of **ID-V2V** by Eyeline Labs / Netflix (SIGGRAPH Asia 2026): identity-preserving video **restylization** and **relighting**. You stylize (or relight) a single frame with any image model you like, and ID-V2V propagates that exact look across the whole video while keeping the subject's identity and motion locked to the source. Under the hood it is a fused Wan2.1 **I2V-14B + VACE-14B** fine-tune: the stylized first frame drives the I2V branch (with SVI anti-drift reference padding), while a foreground-on-gray condition video drives the VACE branch.

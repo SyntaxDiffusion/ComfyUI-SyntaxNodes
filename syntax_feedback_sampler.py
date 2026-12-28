@@ -7,6 +7,7 @@ import numpy as np
 import gc
 import copy
 
+from .ideogram_support import SCHEDULERS, repack_latent, schedule_kwargs, unpack_latent
 from .syntax_schedule import schedule_conditioning
 from .syntax_schedule.ScheduleFuncs import drop_stale_token_metadata, pad_with_zeros
 from .syntax_feedback_progress import SyntaxFeedbackProgress
@@ -45,7 +46,7 @@ class SyntaxFeedbackSampler:
                 "steps": ("INT", {"default": 20, "min": 1, "max": 10000}),
                 "cfg": ("FLOAT", {"default": 8.0, "min": 0.0, "max": 100.0, "step": 0.1}),
                 "sampler_name": (comfy.samplers.KSampler.SAMPLERS,),
-                "scheduler": (comfy.samplers.KSampler.SCHEDULERS,),
+                "scheduler": (SCHEDULERS,),
                 "latent_image": ("LATENT",),
                 "denoise": ("FLOAT", {"default": 1.0, "min": 0.0, "max": 1.0, "step": 0.01}),
                 
@@ -171,9 +172,10 @@ class SyntaxFeedbackSampler:
         batch_inds = latent.get("batch_index")
         noise = comfy.sample.prepare_noise(latent_image, seed, batch_inds)
         samples = comfy.sample.sample(
-            model, noise, steps, cfg, sampler_name, scheduler,
-            positive, negative, latent_image,
+            model, noise, steps, cfg, sampler_name,
+            positive=positive, negative=negative, latent_image=latent_image,
             denoise=denoise,
+            **schedule_kwargs(model, scheduler, latent_image, steps, denoise),
             disable_noise=False,
             start_step=None,
             last_step=None,
@@ -997,6 +999,8 @@ class SyntaxFeedbackSampler:
         if zoom_factor == 0:
             return latent, None
 
+        latent, packed = unpack_latent(latent)
+
         # Calculate scale factor (1 + zoom means zoom in, 1 - zoom means zoom out)
         scale = 1.0 + zoom_factor
 
@@ -1053,7 +1057,7 @@ class SyntaxFeedbackSampler:
             # Transpose to original format: [batch, channels, depth, height, width]
             zoomed = zoomed.permute(0, 2, 1, 3, 4)
 
-        return zoomed, None
+        return repack_latent(zoomed, packed), None
 
     def apply_deforum_transform(self, latent, angle=0.0, translation_x=0.0, translation_y=0.0,
                                 translation_z=0.0, rotation_3d_x=0.0, rotation_3d_y=0.0, rotation_3d_z=0.0):
@@ -1071,6 +1075,8 @@ class SyntaxFeedbackSampler:
             rotation_3d_y: Yaw rotation in degrees (pan left/right)
             rotation_3d_z: Roll rotation in degrees (roll clockwise/counter)
         """
+        latent, packed = unpack_latent(latent)
+
         # Handle both 4D and 5D latent formats
         is_5d = len(latent.shape) == 5
         if is_5d:
@@ -1165,7 +1171,7 @@ class SyntaxFeedbackSampler:
             latent = latent.reshape(batch, depth, channels, height, width)
             latent = latent.permute(0, 2, 1, 3, 4)
 
-        return latent
+        return repack_latent(latent, packed)
 
     def unbatch_conditioning(self, conditioning):
         """Split CONDITIONING tensors by batch while preserving all metadata."""

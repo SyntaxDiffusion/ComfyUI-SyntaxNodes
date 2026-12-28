@@ -26,6 +26,7 @@ import comfy.utils
 import comfy.model_management as mm
 
 from .audio_envelope_handler import AudioEnvelopeHandler
+from .ideogram_support import SCHEDULERS, schedule_kwargs
 from .flower_shared import (
     FloweR, flower_inference, flow_warp_frame,
     blend_flower_prediction, compute_flower_occlusion,
@@ -233,9 +234,10 @@ def _sample(model, latent_dict, positive, negative, seed, steps, cfg,
         noise_mask = m.to(latent.device)
 
     samples = comfy.sample.sample(
-        model, noise, steps, cfg, sampler_name, scheduler,
-        positive, negative, latent,
+        model, noise, steps, cfg, sampler_name,
+        positive=positive, negative=negative, latent_image=latent,
         denoise=denoise,
+        **schedule_kwargs(model, scheduler, latent, steps, denoise),
         disable_noise=False,
         start_step=None, last_step=None,
         force_full_denoise=False,
@@ -275,7 +277,7 @@ class SDCNFeedbackAnimationAudio:
                 "steps": ("INT", {"default": 15, "min": 1, "max": 200}),
                 "cfg": ("FLOAT", {"default": 5.5, "min": 0.0, "max": 30.0, "step": 0.1}),
                 "sampler_name": (comfy.samplers.KSampler.SAMPLERS,),
-                "scheduler": (comfy.samplers.KSampler.SCHEDULERS,),
+                "scheduler": (SCHEDULERS,),
                 "num_frames": ("INT", {"default": 60, "min": 2, "max": 2000}),
                 "processing_strength": ("FLOAT", {"default": 0.65, "min": 0.0, "max": 1.0, "step": 0.01}),
                 "fix_frame_strength": ("FLOAT", {"default": 0.30, "min": 0.0, "max": 1.0, "step": 0.01}),

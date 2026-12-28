@@ -15,6 +15,7 @@ import comfy.sample
 import comfy.model_management
 import latent_preview
 
+from .ideogram_support import SCHEDULERS, schedule_kwargs
 from .syntax_schedule.ScheduleFuncs import drop_stale_token_metadata, pad_with_zeros
 
 
@@ -180,7 +181,7 @@ class SyntaxPromptTravelKSampler:
                     "tooltip": "Use 1.0 for Flux models"
                 }),
                 "sampler_name": (comfy.samplers.KSampler.SAMPLERS,),
-                "scheduler": (comfy.samplers.KSampler.SCHEDULERS,),
+                "scheduler": (SCHEDULERS,),
                 "denoise": ("FLOAT", {
                     "default": 1.0,
                     "min": 0.0,
@@ -321,11 +322,11 @@ Outputs latent batch ready for VAE decode → video."""
                     steps,
                     cfg,
                     sampler_name,
-                    scheduler,
-                    frame_cond,
-                    negative,
-                    base_latent,
+                    positive=frame_cond,
+                    negative=negative,
+                    latent_image=base_latent,
                     denoise=denoise,
+                    **schedule_kwargs(model, scheduler, base_latent, steps, denoise),
                     disable_noise=False,
                     start_step=None,
                     last_step=None,
